@@ -170,6 +170,35 @@ for (const full of walk(ROOT)) {
   }
 }
 
+// ---------- 3. 包内 markdown 的相对链接必须指向包内 ----------
+/**
+ * 为什么需要这条：`docs/` 是维护者文档，**故意不进包**。但 README 里一旦出现
+ * `](./docs/xxx.md)` 这种相对链接，装包的用户点它就会 404——
+ * 而 README 恰恰是唯一会被用户读到的文件。
+ *
+ * 实测触发过一次：README 重写时把「改代码前必读 docs/DESIGN-NOTES.md」写成了相对链接。
+ * 正确做法是写 GitHub 绝对 URL（仓库里能点、包外也能点）。
+ */
+const packedSet = new Set(packed)
+for (const file of packed) {
+  const base = file.split('/').pop()
+  if (!/\.(md|markdown)$/i.test(base)) continue
+  let text = ''
+  try {
+    text = readFileSync(join(ROOT, file), 'utf8')
+  } catch {
+    continue
+  }
+  for (const m of text.matchAll(/\]\((?!https?:|#|mailto:)([^)#\s]+)/g)) {
+    const target = m[1].replace(/^\.\//, '').split('#')[0]
+    if (target === '') continue
+    // 相对 README 自身所在目录解析（README 都在包根）
+    if (!packedSet.has(target)) {
+      warn(`${file} 的相对链接指向包外文件：${m[1]}（docs/scripts/test/ 不进包，请改用 GitHub 绝对 URL）`)
+    }
+  }
+}
+
 // ---------- 结论 ----------
 if (problems.length > 0) {
   console.error('打包自检未通过：\n')

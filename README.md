@@ -242,36 +242,6 @@ dsh plugin --profile web remove @workspace/dsh-personal-workbench
 
 ---
 
-## HTTP API
-
-前缀 `/personal-workbench/api`。主要端点：
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| GET | `/workitems` | 总览。参数：`source` / `risk` / `status` / `owner` / `keyword` / `limit` / `includeDone` / `refresh` |
-| GET | `/mine` | 禅道「我的待办」聚合；响应带 `scopeNotes`（作用域快路径走没走、没走的原因） |
-| GET | `/bugs` | 缺陷列表（`product` / `status` / `page` / `limit`） |
-| GET | `/stories` | 我参与的需求（全生命周期） |
-| GET | `/bootstrap` | 启动数据（当前账号、产品、迭代、人员） |
-| GET | `/bug` `/task` `/story` | 按 `id` 取详情 |
-| GET | `/tasks` | 任务列表 |
-| GET | `/search` | 全局搜索 |
-| GET | `/users` | 禅道人员（账号 → 姓名） |
-| GET/POST | `/config` | 读/保存凭据。**读只回白名单字段，绝不回密码或 Cookie** |
-| POST | `/logout` | 退出登录（同时作废 Cookie 与密码） |
-| GET/POST | `/session-links` | 工作台条目 ↔ DSH 会话的关联表 |
-| GET/POST | `/write-policy` | 写保护策略 |
-| POST | `/action` | 流转动作（`delete` 一律 **403**） |
-| POST | `/delete` `/batch` | **一律 403** |
-| GET | `/risk-summary` | 风险计数 |
-| GET/POST | `/risk-config` | 风险配置 |
-| GET | `/offline-tasks` | 线下列表 |
-| POST | `/offline-task/create` `update` `delete` | 线下任务 CRUD |
-
-> `refresh=1` 跳过缓存强制扫描。响应的 `freshness` 字段标明数据生成时刻与是否命中缓存。
-
----
-
 ## 常见问题
 
 **装完左侧栏没有「个人工作台」**
@@ -299,45 +269,23 @@ dsh plugin --profile web remove @workspace/dsh-personal-workbench
 
 ## 开发
 
+想参与开发或自己改？请先读这两份文档：
+
+| 文档 | 内容 |
+|---|---|
+| **[docs/DEVELOPMENT.md](https://github.com/lingxiao-daniel/dsh-personal-workbench-zentao/blob/main/docs/DEVELOPMENT.md)** | 开发命令、架构、HTTP API、上游同步 |
+| **[docs/DESIGN-NOTES.md](https://github.com/lingxiao-daniel/dsh-personal-workbench-zentao/blob/main/docs/DESIGN-NOTES.md)** | 设计与实现笔记：禅道接口的实测行为、踩过的坑、被权衡掉的取舍 |
+
+> **改代码前一定要读 DESIGN-NOTES**。例如：
+> 为什么"指派给我"在缺陷上只能本地筛、为什么需求必须有本地台账、
+> 为什么网页端作用域端点必须**逐行自证归属**（参数写错会**静默返回全量**）。
+> 这些是"为什么这样写"的唯一记录，也是避免重蹈覆辙的依据。
+
+快速跑测试：
+
 ```bash
 npm test              # 416 项单元测试（node:test，零第三方依赖）
-npm run pack:check    # 打包自检：凭据 / 文件清单 / 路径 / 任务 ID 形态
-npm run pack:audit    # 内容反查：拿本机真实数据搜包与仓库
-pnpm pack             # 产出 tgz
 ```
-
-### 架构
-
-```
-index.js                Host：ZentaoClient（禅道 v2 + 网页端作用域）+ WorkbenchStore + 路由/工具
-client.js               Client：面板（总览/线下/我的待办/缺陷/任务/需求）+ 浮层
-lib/workbench-store.mjs SQLite 存储（node:sqlite，零依赖）
-lib/story-scope.mjs     需求参与口径（纯函数）
-lib/scope-client.mjs    网页端作用域查询（登录 + 解析 + 自证防护 + 过期自愈）
-lib/risk.mjs            风险引擎（纯函数 + 可配置阈值）
-lib/workitems.mjs       工作项归一化与合并
-lib/http-util.mjs       HTTP/文本小工具
-test/*.test.mjs         node:test 单元测试
-```
-
-### 设计与实现笔记
-
-**改代码前请先读 [设计与实现笔记](https://github.com/lingxiao-daniel/dsh-personal-workbench-zentao/blob/main/docs/DESIGN-NOTES.md)** ——
-那里记录了禅道接口的实测行为、踩过的坑和被权衡掉的取舍。
-例如：
-
-- 为什么"指派给我"在缺陷上只能本地筛（服务端视图实测失效）
-- 为什么需求必须有本地台账（转派后所有字段都会跟丢）
-- 为什么网页端作用域端点必须**逐行自证归属**（参数写错会**静默返回全量**）
-- 为什么三种对象的指派要走不同端点（统一改会把任务打挂）
-
-这些是"为什么这样写"的依据，也是避免重蹈覆辙的唯一记录。
-
-### 上游同步
-
-本仓库是 [`dsh-zentao-dashboard-x`](https://github.com/qq304379685/dsh-zentao-dashboard-x) 的 fork。
-新增代码集中在 `lib/`、`client.js` 尾部扩展区、`index.js` 的新路由/工具块。
-升级上游时优先合并 `ZentaoClient` / `normalize*` 修复，避免覆盖 `personal-workbench` 专属代码。
 
 ---
 

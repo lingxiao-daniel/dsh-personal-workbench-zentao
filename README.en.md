@@ -259,37 +259,6 @@ Priority: **plugin `dataDir` config > `DSH_WORKBENCH_DATA_DIR` env var >
 
 ---
 
-## HTTP API
-
-Prefix `/personal-workbench/api`. Main endpoints:
-
-| Method | Path | Description |
-|---|---|---|
-| GET | `/workitems` | Overview. Params: `source` / `risk` / `status` / `owner` / `keyword` / `limit` / `includeDone` / `refresh` |
-| GET | `/mine` | Zentao "my todo" aggregate; response carries `scopeNotes` (whether the scoped fast path ran, and why not) |
-| GET | `/bugs` | Bug list (`product` / `status` / `page` / `limit`) |
-| GET | `/stories` | Stories you participate in (full lifecycle) |
-| GET | `/bootstrap` | Startup data (current account, products, executions, users) |
-| GET | `/bug` `/task` `/story` | Detail by `id` |
-| GET | `/tasks` | Task list |
-| GET | `/search` | Global search |
-| GET | `/users` | Zentao users (account → name) |
-| GET/POST | `/config` | Read/save credentials. **Read returns a whitelist only, never the password or cookies** |
-| POST | `/logout` | Sign out (invalidates both cookies and password) |
-| GET/POST | `/session-links` | Workbench item ↔ DSH session links |
-| GET/POST | `/write-policy` | Write-protection policy |
-| POST | `/action` | Workflow actions (`delete` is always **403**) |
-| POST | `/delete` `/batch` | Always **403** |
-| GET | `/risk-summary` | Risk counts |
-| GET/POST | `/risk-config` | Risk configuration |
-| GET | `/offline-tasks` | Offline list |
-| POST | `/offline-task/create` `update` `delete` | Offline task CRUD |
-
-> `refresh=1` bypasses the cache and forces a scan. The `freshness` field reports when the
-> data was generated and whether it came from cache.
-
----
-
 ## Troubleshooting
 
 **"Personal Workbench" is missing from the sidebar**
@@ -319,49 +288,23 @@ fast path, further reducing requests.
 
 ## Development
 
+Want to contribute, or modify it yourself? Read these two documents first:
+
+| Document | Contents |
+|---|---|
+| **[docs/DEVELOPMENT.md](https://github.com/lingxiao-daniel/dsh-personal-workbench-zentao/blob/main/docs/DEVELOPMENT.md)** | Development commands, architecture, HTTP API, upstream sync |
+| **[docs/DESIGN-NOTES.md](https://github.com/lingxiao-daniel/dsh-personal-workbench-zentao/blob/main/docs/DESIGN-NOTES.md)** | Design and implementation notes: measured Zentao API behaviour, traps hit, trade-offs made |
+
+> **Read DESIGN-NOTES before changing code.** For example: why "assigned to me" can only be
+> filtered locally for bugs, why stories need a local ledger, and why the web scoped endpoints
+> must **verify ownership row by row** (a misspelled parameter **silently returns the full
+> dataset**). These are the only record of *why the code is written this way*.
+
+Run the tests:
+
 ```bash
 npm test              # 416 unit tests (node:test, zero third-party dependencies)
-npm run pack:check    # shape self-check: credentials / file list / paths / task-id patterns
-npm run pack:audit    # content reverse-check: search the package and repo for your real data
-pnpm pack             # produce the tgz
 ```
-
-### Architecture
-
-```
-index.js                Host: ZentaoClient (Zentao v2 + web scoped endpoints) + WorkbenchStore + routes/tools
-client.js               Client: panel (overview/offline/my-todo/bugs/tasks/stories) + floating window
-lib/workbench-store.mjs SQLite storage (node:sqlite, zero dependencies)
-lib/story-scope.mjs     Story participation rules (pure functions)
-lib/scope-client.mjs    Web scoped queries (login + parsing + self-verification + expiry self-healing)
-lib/risk.mjs            Risk engine (pure functions + configurable thresholds)
-lib/workitems.mjs       Work item normalisation and merging
-lib/http-util.mjs       HTTP/text helpers
-test/*.test.mjs         node:test unit tests
-```
-
-### Design and implementation notes
-
-**Read [docs/DESIGN-NOTES.md](https://github.com/lingxiao-daniel/dsh-personal-workbench-zentao/blob/main/docs/DESIGN-NOTES.md) before changing code** — it records
-measured Zentao API behaviour, the traps hit along the way, and the trade-offs made. For example:
-
-- why "assigned to me" can only be filtered locally for bugs (the server-side view is
-  measurably broken)
-- why stories need a local ledger (after reassignment every field loses you)
-- why the web scoped endpoints must **verify ownership row by row** (a misspelled parameter
-  **silently returns the full dataset**)
-- why the three object types need different assignment endpoints (unifying them breaks tasks)
-
-These are the reasons *why the code is written this way*, and the only record preventing
-the same mistakes being repeated.
-
-### Upstream sync
-
-This repository is a fork of
-[`dsh-zentao-dashboard-x`](https://github.com/qq304379685/dsh-zentao-dashboard-x).
-New code is concentrated in `lib/`, the extension area at the end of `client.js`, and the new
-route/tool blocks in `index.js`. When syncing upstream, prefer merging `ZentaoClient` /
-`normalize*` fixes and avoid overwriting `personal-workbench`-specific code.
 
 ---
 

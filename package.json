@@ -1,0 +1,59 @@
+{
+  "name": "@workspace/dsh-personal-workbench",
+  "version": "0.1.0",
+  "description": "Personal Workbench for DeepSeek Harness: one overview of the Zentao stories, bugs and tasks assigned to you plus local offline tasks, with a configurable risk engine, offline task management and risk alerts.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0",
+    "node": ">=24"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "personal-workbench",
+    "zentao",
+    "qa",
+    "risk",
+    "project-management"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lingxiao-daniel/dsh-personal-workbench-zentao.git"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "pack:check": "node scripts/pack-check.mjs",
+    "pack:audit": "node scripts/pack-audit.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "LICENSE",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  }
+}

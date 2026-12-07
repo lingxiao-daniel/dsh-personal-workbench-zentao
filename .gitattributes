@@ -1,0 +1,12 @@
+# 统一行尾：仓库里一律存 LF，检出时也保持 LF。
+#
+# 为什么必须显式声明：本插件是**直接在 Windows 上被 Node 加载**的（link: 挂载，
+# 无构建步骤），如果 git 在检出差集时把 LF 换成 CRLF，工作副本内容就与提交内容
+# 不一致——包哈希会漂移，`pnpm pack` 出来的 tgz 也会跟着变。
+# 所以这里锁定 LF，不交给 core.autocrlf 决定。
+* text=auto eol=lf
+
+# 二进制，绝不改行尾
+*.png binary
+*.tgz binary
+*.db binary

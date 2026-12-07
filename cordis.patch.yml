@@ -1,0 +1,6 @@
+# 把个人工作台插件插入 profile 的插件层栈。
+# 登录信息由面板右上角「设置」写入 <profile>/data/dsh-zentao-panel/account.json（仅本机可读）。
+# 线下任务与风险配置存 <profile>/data/dsh-zentao-panel/workbench.db（SQLite）。
+- insert:
+    - id: personal-workbench
+      name: '@workspace/dsh-personal-workbench'

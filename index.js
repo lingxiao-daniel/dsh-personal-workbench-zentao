@@ -172,7 +172,8 @@ const ACTION_SPEC = {
       method: 'PUT',
       // assignedTo 必须在这里：pickFields 会按白名单过滤，漏掉就等于"指派静默失效"
       // （禅道收到一个不含 assignedTo 的 PUT，返回 200 成功，但处理人根本没变）。
-      fields: ['title', 'severity', 'pri', 'type', 'steps', 'project', 'execution', 'story', 'assignedTo'],
+      // comment 同样必须放行：缺陷「指派」要能带备注，漏掉会让备注被静默丢弃。
+      fields: ['title', 'severity', 'pri', 'type', 'steps', 'project', 'execution', 'story', 'assignedTo', 'comment'],
       numeric: ['severity', 'pri', 'project', 'execution', 'story'],
     },
     delete: { collection: 'bugs', suffix: '', method: 'DELETE', fields: [] },
@@ -1899,6 +1900,18 @@ class ZentaoClient {
     // 需要删除请到禅道网页操作（那里有权限校验与完整的关联影响提示）。
     // 放在最前面：即使前端有遗漏的入口、或模型直接调工具，也拦得住。
     if (action === 'delete') throw deleteNotAllowed()
+    /**
+     * 「指派」是**一等动作**，不走 ACTION_SPEC 的通用动作表。
+     *
+     * 原因：三种对象的指派通道不同（**需求与缺陷都必须走专用 `/assignTo`**
+     * 才会真正改处理人并留痕；任务的 `/assignTo` 被拒，仍走通用 edit），
+     * 这套差异集中在 `assign()` 里。
+     * 若让 assign 混进 ACTION_SPEC，就会被当成普通动作按同一个 collection/suffix 发出，
+     * 需求退回"改得动库但不写历史"、缺陷则**连处理人都不会变**（实测静默失效）。
+     */
+    if (action === 'assign') {
+      return this.assign(kind, id, fields?.assignedTo, fields?.comment)
+    }
     const spec = ACTION_SPEC[kind]?.[action]
     if (!spec) throw Object.assign(new Error(`不支持的操作：${kind}/${action}`), { status: 400 })
     const body = pickFields(fields, spec.fields, spec.numeric)
@@ -1909,20 +1922,28 @@ class ZentaoClient {
       const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
       if (!body.realStarted || String(body.realStarted).slice(0, 10) === body.finishedDate) body.finishedDate = stamp
     }
-    // 需求的「编辑」表单里也带「指派给」，但通用 edit 换处理人是**不留痕**的
-    // （禅道 story::update() 的 createChanges 比较集不含 assignedTo）。先补一次
-    // 专用 /assignTo 把旧值 -> 新值写进历史，再用通用 edit 落其它字段。
-    //
-    // 顺序不能反：若先 edit，assignedTo 已经是新值了，随后 assignTo 的 old == new，
-    // 同值指派会被禅道短路，历史照样是空的。
-    // 也必须先读一次现值：只有真的换人才发 assignTo，避免"改个标题却多出一条指派记录"。
-    if (kind === 'story' && action === 'edit') {
+    /**
+     * 「编辑」表单里带「指派给」时，通用 edit 改处理人是**不生效**的：
+     *   - 需求：改得动库，但 `story::update()` 的比较集不含 assignedTo → 不留痕；
+     *   - 缺陷：通用 `PUT /bugs/{id}` **连库都不改**（实测 200「保存成功」但处理人没变）。
+     *
+     * 所以两者都先补一次专用 `/assignTo`，再用通用 edit 落其它字段。
+     *
+     * 顺序不能反：若先 edit，assignedTo 已经是新值了，随后 assignTo 的 old == new，
+     * 同值指派会被禅道短路，历史照样是空的。
+     * 也必须先读一次现值：只有真的换人才发 assignTo，避免"改个标题却多出一条指派记录"。
+     *
+     * （任务不在此列：它的 `/assignTo` 被拒，通用 edit 本来就生效。）
+     */
+    if ((kind === 'story' || kind === 'bug') && action === 'edit') {
       const target = typeof body.assignedTo === 'string' ? body.assignedTo.trim() : ''
       if (target !== '' && target !== 'closed') {
-        const current = await this.request(`/stories/${id}`)
-        const from = String(current?.story?.assignedTo ?? '').trim()
+        const collection = kind === 'story' ? 'stories' : 'bugs'
+        const key = kind === 'story' ? 'story' : 'bug'
+        const current = await this.request(`/${collection}/${id}`)
+        const from = String(current?.[key]?.assignedTo ?? '').trim()
         if (from !== target) {
-          await this.request(assignToPath(id), { method: 'PUT', body: { assignedTo: target } })
+          await this.request(`/${collection}/${id}/assignTo`, { method: 'PUT', body: { assignedTo: target } })
         }
       }
     }
@@ -1978,34 +1999,88 @@ class ZentaoClient {
   /**
    * 指派（单个对象）。
    *
-   * 需求走专用 `assignTo`（通用 edit 不写历史，见下方对照表）；
-   * 缺陷/任务仍用通用 edit —— 它们本来就留痕，且任务的 `/assignTo` 实测 403。
+   * **需求与缺陷都走专用 `/{collection}/{id}/assignTo`**：
+   * 通用 `PUT /stories/{id}` 改库不留痕；通用 `PUT /bugs/{id}` 更糟——
+   * 返回 200「保存成功」但处理人根本不变（实测）。任务例外，见下方注释。
    * @param {'bug'|'task'|'story'} kind 对象类型
    * @param {number} id 对象 ID
    * @param {string} account 目标账号
+   * @param {string} [comment] 指派备注（任务不支持，传了会报错）
    * @returns {Promise<object>} 禅道返回结果
    */
-  async assign(kind, id, account) {
+  async assign(kind, id, account, comment) {
     const target = String(account ?? '').trim()
     if (target === '') throw Object.assign(new Error('缺少必填字段：assignedTo'), { status: 400 })
+    // 备注与指派**同一个请求**发出：分两次写会产生"指派成功、备注失败"的半成品，
+    // 而禅道的指派历史本来就在这一步落定。空串不发，避免写入空备注。
+    const note = String(comment ?? '').trim()
+
     /**
-     * ⚠️ 需求必须走专用的 `/assignTo`。
+     * ⚠️ 任务**不支持**指派备注，这里显式拒绝而不是静默丢弃。
      *
-     * 实测 `PUT /stories/{id}` 带 `assignedTo`：禅道**会把处理人写进库，却不产生任何 action 历史**
-     * ——于是"需求指派给别人了，历史记录里却没有这条"。根因在禅道侧：`story::update()` 只在
-     * `common::createChanges()` 非空时写 action，而它的比较字段集不含 `assignedTo`；
-     * `story::assign()` 才是显式写 'Assigned' + logHistory 的那个方法。
-     *
-     * 对照实测：`PUT /stories/{id}/assignTo` 立刻新增一条 `assigned`（含 old -> new）。
-     * 顺带也省掉了原先"先读详情拿 title"的那次额外请求（专用端点不需要 title）。
+     * 依据（实测）：抓任务编辑表单 `task-edit-{id}.html?onlybody=yes`，name 集合为
+     * `name, desc, ..., assignedTo, syncChildren`——**没有 comment**。
+     * 所以备注无处可写，若假装成功就是"界面说有备注、禅道里没有"。
      */
-    if (kind === 'story') {
-      const payload = await this.request(assignToPath(id), { method: 'PUT', body: { assignedTo: target } })
+    if (kind === 'task' && note !== '') {
+      throw Object.assign(
+        new Error('禅道任务的指派不支持备注（实测任务编辑表单没有 comment 字段），请到禅道网页补充备注'),
+        { status: 400 },
+      )
+    }
+
+    /**
+     * 需求与缺陷**都必须走专用 `/{collection}/{id}/assignTo`**。
+     *
+     * ── 需求为什么必须走专用端点 ──
+     * `story::update()` 只在 `common::createChanges()` 非空时写 action，
+     * 而它的比较字段集不含 `assignedTo` → 通用 edit 换人**不留痕**。
+     *
+     * ── 缺陷为什么**同样**必须走专用端点（本条是实测纠正，原实现是错的）──
+     * 旧实现让缺陷走通用 `PUT /bugs/{id}`，实测**返回 200「保存成功」但
+     * assignedTo 完全没变、也没有任何 action**——又一个"静默失效"。
+     * 对照实测 `PUT /bugs/{id}/assignTo`：处理人真的变了，且新增一条
+     * `assigned`（含备注）。两个缺陷实例（active / resolved）均验证通过。
+     */
+    if (kind === 'story' || kind === 'bug') {
+      const collection = kind === 'story' ? 'stories' : 'bugs'
+      const key = kind === 'story' ? 'story' : 'bug'
+      const path = `/${collection}/${id}/assignTo`
+      /**
+       * 同值指派要分对象处理（实测差异）：
+       *   - 需求：禅道对 old == new **短路**，不写历史 → 与其发一个静默无效的请求，
+       *     不如先读一次现值、直接告诉用户"处理人没变"，避免"点了没反应"。
+       *   - 缺陷：`bug::assign()` 即使同值也会写 `assigned` 历史 → 照常发出去。
+       */
+      if (kind === 'story') {
+        const current = await this.request(`/${collection}/${id}`)
+        const from = String(current?.[key]?.assignedTo ?? '').trim()
+        if (from === target) {
+          return {
+            ok: true,
+            kind,
+            id,
+            action: 'assign',
+            unchanged: true,
+            assignedTo: target,
+            // 这条提示由界面展示：说明"为什么禅道里没有新记录"。
+            note: '处理人没有变化，禅道不会为同值指派生成历史记录（需求侧实测如此）',
+          }
+        }
+      }
+      const body = note === '' ? { assignedTo: target } : { assignedTo: target, comment: note }
+      const payload = await this.request(path, { method: 'PUT', body })
       this.invalidateMine()
       return { ok: true, kind, id, action: 'assign', result: payload }
     }
-    // 缺陷 / 任务：通用 edit 已能正确留痕（任务的 /assignTo 实测 403，不能改）。
-    return this.act(kind, id, 'edit', { assignedTo: target })
+
+    // 任务：`/tasks/{id}/assignTo` 实测被拒（`Execution is not allowed.`），
+    // 通用 edit 可用（`PUT /tasks/{id}` 实测 success），因此任务仍走通用 edit。
+    if (kind === 'task') {
+      return this.act(kind, id, 'edit', { assignedTo: target })
+    }
+
+    throw Object.assign(new Error(`不支持指派的对象类型：${kind}`), { status: 400 })
   }
 
   async batchAct(kind, ids, action, fields) {
@@ -2023,7 +2098,7 @@ class ZentaoClient {
     let ok = 0
     for (const id of ordered) {
       try {
-        if (action === 'assign') await this.assign(kind, id, (fields ?? {}).assignedTo)
+        if (action === 'assign') await this.assign(kind, id, (fields ?? {}).assignedTo, (fields ?? {}).comment)
         else await this.act(kind, id, action, fields ?? {})
         ok += 1
       } catch (error) {
@@ -3143,27 +3218,6 @@ function normalizeActions(actions, names) {
 }
 
 /**
- * 指派的专用端点路径（仅需求用）。
- *
- * 三种对象的指派行为**实测不一致**，不能一概而论：
- *
- * | 对象  | 通用 `PUT /{kind}s/{id}` 带 assignedTo | 专用 `/assignTo`        |
- * |-------|----------------------------------------|-------------------------|
- * | 需求  | 改得动库，但**不写 action 历史**       | 写 `assigned` 历史 ✓    |
- * | 缺陷  | 写历史 ✓                                | 可用（也写历史）        |
- * | 任务  | 写历史 ✓                                | **403 Not allowed**     |
- *
- * 所以只有需求需要改走 `/assignTo`；缺陷/任务继续用通用 edit（本来就留痕），
- * 尤其是任务，盲目改过去会直接 403 把指派打挂。
- *
- * @param {number} id 需求 ID。
- * @returns {string} 可直接交给 request() 的路径。
- */
-function assignToPath(id) {
-  return `/stories/${id}/assignTo`
-}
-
-/**
  * 把禅道读写能力注册成模型可见的工具，让会话里能直接查/改禅道。
  * @param {any} ctx - 插件上下文（需要 webServer 之外的 tools 服务）。
  * @param {ZentaoClient} client - 禅道客户端（与面板共用登录态与缓存）。
@@ -3385,8 +3439,9 @@ function registerTools(ctx, client, store) {
   register({
     name: 'zentao_act',
     description:
-      '对禅道对象执行写操作，会产生真实变更。kind=bug 支持 resolve/close/activate/edit；kind=task 支持 start/finish/close/activate/edit；kind=story 支持 edit/change/close/activate。' +
+      '对禅道对象执行写操作，会产生真实变更。kind=bug 支持 assign/resolve/close/activate/edit；kind=task 支持 start/finish/close/activate/edit；kind=story 支持 assign/edit/change/close/activate。' +
       '**不支持 delete**：删除不可逆，属于高危操作，请到禅道网页处理。' +
+      'assign 必填 assignedTo（目标账号）；缺陷与需求的 assign 可另带 comment（备注，会写进禅道指派历史），任务的 assign 不支持 comment（禅道任务无该字段，带了会被拒绝）。' +
       'fields 里可以带 comment（会写进禅道操作历史）。resolve 必填 resolution（fixed/notrepro/bydesign/duplicate/external/postponed/willnotfix/tostory）；task 的 start 必填 realStarted，finish 必填 currentConsumed/realStarted/finishedDate；story 的 change 必填 reviewer，close 必填 closedReason。' +
       '注意：**缺陷与需求默认被写保护拦住**——严禁擅自修改禅道上的需求或缺陷，需要用户在面板设置里显式放行后才可写。',
     parameters: {

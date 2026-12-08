@@ -5,7 +5,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-416%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-437%20passing-brightgreen.svg)
 
 **为什么需要它**：禅道的"我的待办"只覆盖禅道内部的工作流，而实际工作里
 还有"等别人回复""写文档""准备发布"这类不进禅道的事。这个插件把两者放在一起排优先级，
@@ -131,6 +131,20 @@
 
 被拦下时**完全不会请求禅道**（先拦后解析参数），错误信息里给出放行路径。
 只接受严格的 `true`——`"true"`、`1` 之类的脏值一律收敛为"禁止"。
+
+### 指派：一等操作，可带备注
+
+需求和缺陷的详情里都有独立的「**指派**」按钮（不必进「编辑」绕一圈），
+点开就是「处理人 + 备注」两个字段，备注会**写进禅道的指派历史**。
+
+几个实测出来的行为差异（都在界面上如实反映，不假装成功）：
+
+| 情况 | 行为 |
+|---|---|
+| 需求 / 缺陷**换人** | 处理人真的变，历史里出现一条 `assigned`（含备注） |
+| 缺陷**指派给同一个人** | 仍会写一条历史（禅道行为） |
+| 需求**指派给同一个人** | 禅道**不写历史**——界面会明确提示"处理人没有变化"，而不是让你以为点失败了 |
+| 任务 | 禅道任务表单没有备注字段，所以任务不提供备注输入（避免"填了却没写进去"） |
 
 ### 不提供删除
 
@@ -284,7 +298,7 @@ dsh plugin --profile web remove @workspace/dsh-personal-workbench
 快速跑测试：
 
 ```bash
-npm test              # 416 项单元测试（node:test，零第三方依赖）
+npm test              # 437 项单元测试（node:test，零第三方依赖）
 ```
 
 ---

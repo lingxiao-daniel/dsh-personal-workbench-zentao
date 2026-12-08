@@ -18,7 +18,7 @@
 ## 开发命令
 
 ```bash
-npm test              # 416 项单元测试（node:test，零第三方依赖）
+npm test              # 437 项单元测试（node:test，零第三方依赖）
 npm run pack:check    # 打包自检：凭据 / 文件清单 / 路径 / 任务 ID 形态 / 包内相对链接
 npm run pack:audit    # 内容反查：拿本机真实数据搜包与整个工作副本
 pnpm pack             # 产出 tgz
@@ -111,7 +111,7 @@ test/*.test.mjs         node:test 单元测试
 | POST | `/logout` | 退出登录（**同时作废 Cookie 与密码**）。 |
 | GET/POST | `/session-links` | **工作台条目 ↔ DSH 会话**的关联表（会话状态联动用）。`GET` → `{ links, account }`；`POST { kind, id, sessionId, workspaceId?, origin? }` 写一条（同账号同工作项重复即覆盖）；`POST { kind, id, unlink: true }` 解除跟踪。关联按账号隔离；删除线下任务会在**同一事务里**连带清掉它的关联（防孤儿记录）。 |
 | GET/POST | `/write-policy` | 读/保存写保护策略（`{ allowAgentWriteBug, allowAgentWriteStory }`），默认全 `false`。 |
-| POST | `/action` | 执行流转动作（resolve / close / activate / edit / change / start / finish）。`action=delete` 一律 **403**。 |
+| POST | `/action` | 执行流转动作（**assign** / resolve / close / activate / edit / change / start / finish）。`action=delete` 一律 **403**。**assign** 额外接受 `comment`（需求/缺陷会写进禅道的指派历史；任务不支持备注，带了会被拒绝）。 |
 | POST | `/delete`、`POST /batch { action:'delete' }` | **一律 403**，不再转发给禅道。 |
 | GET | `/risk-summary` | 风险计数。 |
 | GET/POST | `/risk-config` | 读/保存风险配置（`POST { reset:true }` 恢复默认）。 |

@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-416%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-437%20passing-brightgreen.svg)
 
 **Why it exists**: Zentao's "my todo" only covers work that lives inside Zentao.
 Real work also includes things that never enter it — waiting on someone's reply,
@@ -142,6 +142,21 @@ is enforced as **deny by default**:
 When blocked, **no request is sent to Zentao at all** (the check runs before argument parsing),
 and the error message explains how to enable it. Only a strict `true` enables it —
 dirty values like `"true"` or `1` all collapse to "denied".
+
+### Assign: a first-class action, with a comment
+
+Both story and bug details have a dedicated **Assign** button (no need to detour through Edit).
+It asks for "assignee + comment", and the comment is **written into Zentao's assignment history**.
+
+A few behaviour differences established by live testing — all surfaced honestly in the UI
+rather than pretending success:
+
+| Case | Behaviour |
+|---|---|
+| Story / bug **reassigned to someone else** | Owner really changes; an `assigned` history entry (with the comment) appears |
+| Bug **assigned to the same person** | Zentao still records a history entry |
+| Story **assigned to the same person** | Zentao records **nothing** — the UI says so explicitly instead of looking like a failed click |
+| Task | Zentao's task form has no comment field, so tasks offer no comment input (no "typed but silently dropped") |
 
 ### No delete
 
@@ -303,7 +318,7 @@ Want to contribute, or modify it yourself? Read these two documents first:
 Run the tests:
 
 ```bash
-npm test              # 416 unit tests (node:test, zero third-party dependencies)
+npm test              # 437 unit tests (node:test, zero third-party dependencies)
 ```
 
 ---

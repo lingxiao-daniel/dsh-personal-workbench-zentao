@@ -722,7 +722,8 @@ test('mine：缓存太旧（超过 stale 上限）时同步刷新', async (t) =>
  * 实测三种对象的指派行为**不一致**，不能一概而论：
  *   - 需求：通用 PUT 带 assignedTo 会改库、但**不写 action 历史** → 必须走 /assignTo
  *   - 缺陷：通用 PUT 就写历史
- *   - 任务：通用 PUT 写历史，而 /assignTo 实测 403（盲目改过去会把指派打挂）
+ *   - 缺陷：通用 PUT **连处理人都不会改**（200 但仍指给原人）→ 必须走 /assignTo
+ *   - 任务：通用 PUT 写历史，而 /assignTo 被拒（`Execution is not allowed.`，盲目改过去会把指派打挂）
  */
 test('assign：需求走专用 /assignTo（通用 edit 不写历史）', async (t) => {
   const calls = []
@@ -730,6 +731,8 @@ test('assign：需求走专用 /assignTo（通用 edit 不写历史）', async (
     const path = url.pathname.replace('/biz/api.php/v2', '')
     calls.push({ path, method: init.method ?? 'GET' })
     if (path.endsWith('/users/login')) return { body: loginBody() }
+    // 需求同值预检会读一次现值：这里返回一个**不同**的处理人，让指派照常发出。
+    if (path === '/stories/12004') return { body: { status: 'success', story: { id: 12004, assignedTo: 'someoneelse' } } }
     return { body: {} } // 写操作成功 = 200 空体
   })
 
@@ -737,15 +740,17 @@ test('assign：需求走专用 /assignTo（通用 edit 不写历史）', async (
   const put = calls.find((call) => call.method === 'PUT')
   assert.ok(put, '应发出一次 PUT')
   assert.equal(put.path, '/stories/12004/assignTo', '需求必须打专用 /assignTo，它才会写历史')
-  // 专用端点不需要 title，因此不应再预读详情。
-  assert.equal(
-    calls.filter((call) => call.method === 'GET' && call.path === '/stories/12004').length,
-    0,
-    '不应为拿 title 而预读详情',
-  )
 })
 
-test('assign：缺陷/任务仍用通用 edit（它们本来就写历史）', async (t) => {
+/**
+ * ⚠️ 这条测试**曾经断言缺陷走通用 edit**，那是**错的**（实测纠正）。
+ *
+ * 真机实测 `PUT /bugs/{id}` 带 assignedTo：返回 200「保存成功」，
+ * 但**处理人完全没变、也没有任何 action** —— 又一次静默失效。
+ * 对照 `PUT /bugs/{id}/assignTo`：处理人真的变了并写入 assigned 历史（含备注）。
+ * 所以缺陷必须和需求一样走专用端点。
+ */
+test('assign：缺陷必须走专用 /assignTo（通用 edit 实测静默失效）', async (t) => {
   const calls = []
   const { client } = makeClient(t, (url, init = {}) => {
     const path = url.pathname.replace('/biz/api.php/v2', '')
@@ -755,23 +760,15 @@ test('assign：缺陷/任务仍用通用 edit（它们本来就写历史）', as
   })
 
   await client.assign('bug', 90002, 'sunqi')
-  await client.assign('task', 841, 'sunqi')
 
-  const puts = calls.filter((call) => call.method === 'PUT')
-  assert.deepEqual(puts.map((call) => call.path), ['/bugs/90002', '/tasks/841'], '缺陷与任务仍走通用 edit')
-  // 尤其不能把任务改去 /assignTo —— 实测该端点对任务返回 403，会把指派打挂。
-  assert.ok(
-    !puts.some((call) => call.path.includes('/assignTo')),
-    '任务不能走 /assignTo（实测 403）',
-  )
-  // 白名单必须放行 assignedTo：pickFields 会按白名单过滤，
-  // 漏掉就等于发一个不含处理人的 PUT —— 禅道返回 200，但处理人根本没变（静默失效）。
-  for (const call of puts) {
-    assert.match(String(call.body), /"assignedTo":"sunqi"/, `${call.path} 的请求体必须真的带上 assignedTo`)
-  }
+  const put = calls.find((call) => call.method === 'PUT')
+  assert.ok(put, '应发出一次 PUT')
+  assert.equal(put.path, '/bugs/90002/assignTo', '缺陷必须走专用 /assignTo（通用 edit 不改处理人）')
+  const sent = JSON.parse(String(put.body))
+  assert.equal(sent.assignedTo, 'sunqi')
 })
 
-test('act：缺陷 edit 白名单必须放行 assignedTo（否则指派静默失效）', async (t) => {
+test('assign：任务仍走通用 edit，且不得走 /assignTo', async (t) => {
   const calls = []
   const { client } = makeClient(t, (url, init = {}) => {
     const path = url.pathname.replace('/biz/api.php/v2', '')
@@ -780,10 +777,83 @@ test('act：缺陷 edit 白名单必须放行 assignedTo（否则指派静默失
     return { body: {} }
   })
 
+  await client.assign('task', 99001, 'sunqi')
+  const puts = calls.filter((call) => call.method === 'PUT')
+  assert.deepEqual(puts.map((call) => call.path), ['/tasks/99001'], '任务走通用 edit')
+  // 实测 `PUT /tasks/{id}/assignTo` 被拒（"Execution is not allowed."），不能改过去。
+  assert.ok(
+    !puts.some((call) => call.path.includes('/assignTo')),
+    '任务不能走 /assignTo（实测被拒）',
+  )
+  // 白名单必须放行 assignedTo：pickFields 按白名单过滤，
+  // 漏掉就等于发一个不含处理人的 PUT —— 禅道返回 200 但处理人没变（静默失效）。
+  const sent = JSON.parse(String(puts[0].body))
+  assert.equal(sent.assignedTo, 'sunqi', '任务的请求体必须真的带上 assignedTo')
+})
+
+/**
+ * 缺陷「编辑」里换处理人的回归。
+ *
+ * 真机实测：通用 `PUT /bugs/{id}` 带 assignedTo **连处理人都不会改**
+ * （返回 200「保存成功」，但库里的 assignedTo 没变、也没有 action）。
+ * 所以缺陷 edit 换人时也必须先补一次专用 `/assignTo`，和需求同样处理。
+ */
+test('act：缺陷 edit 换人时先补一条 /assignTo，再打通用 edit', async (t) => {
+  const calls = []
+  const { client } = makeClient(t, (url, init = {}) => {
+    const path = url.pathname.replace('/biz/api.php/v2', '')
+    calls.push({ path, method: init.method ?? 'GET', body: init.body })
+    if (path.endsWith('/users/login')) return { body: loginBody() }
+    // 现值：当前处理人是别人，所以要真的换人。
+    if (path === '/bugs/90002') return { body: { status: 'success', bug: { id: 90002, assignedTo: 'someoneelse', title: 't' } } }
+    return { body: {} }
+  })
+
   await client.act('bug', 90002, 'edit', { assignedTo: 'sunqi', pri: 2 })
-  const put = calls.find((call) => call.method === 'PUT')
-  assert.ok(put, '应发出一次 PUT')
-  const sent = JSON.parse(String(put.body))
+
+  const writes = calls.filter((call) => call.method === 'PUT')
+  assert.deepEqual(
+    writes.map((call) => call.path),
+    ['/bugs/90002/assignTo', '/bugs/90002'],
+    '必须先走专用 /assignTo 补历史，再走通用 edit 落其它字段',
+  )
+  const assignBody = JSON.parse(String(writes[0].body))
+  assert.equal(assignBody.assignedTo, 'sunqi', '专用端点负责真正改处理人')
+  const editBody = JSON.parse(String(writes[1].body))
+  assert.equal(editBody.pri, 2, '通用 edit 仍要落其它字段')
+})
+
+test('act：缺陷 edit 没换人时不多发 /assignTo', async (t) => {
+  const calls = []
+  const { client } = makeClient(t, (url, init = {}) => {
+    const path = url.pathname.replace('/biz/api.php/v2', '')
+    calls.push({ path, method: init.method ?? 'GET', body: init.body })
+    if (path.endsWith('/users/login')) return { body: loginBody() }
+    if (path === '/bugs/90002') return { body: { status: 'success', bug: { id: 90002, assignedTo: 'sunqi', title: 't' } } }
+    return { body: {} }
+  })
+
+  await client.act('bug', 90002, 'edit', { assignedTo: 'sunqi', pri: 3 })
+  const writes = calls.filter((call) => call.method === 'PUT').map((call) => call.path)
+  assert.deepEqual(writes, ['/bugs/90002'], '同值指派不该发 /assignTo')
+})
+
+test('act：缺陷 edit 白名单必须放行 assignedTo（否则指派静默失效）', async (t) => {
+  const calls = []
+  const { client } = makeClient(t, (url, init = {}) => {
+    const path = url.pathname.replace('/biz/api.php/v2', '')
+    calls.push({ path, method: init.method ?? 'GET', body: init.body })
+    if (path.endsWith('/users/login')) return { body: loginBody() }
+    if (path === '/bugs/90002') return { body: { status: 'success', bug: { id: 90002, assignedTo: 'someoneelse', title: 't' } } }
+    return { body: {} }
+  })
+
+  await client.act('bug', 90002, 'edit', { assignedTo: 'sunqi', pri: 2 })
+  // 换人时先发 /assignTo 补历史，通用 edit 则是**第二个** PUT。
+  const puts = calls.filter((call) => call.method === 'PUT')
+  const editPut = puts.find((call) => call.path === '/bugs/90002')
+  assert.ok(editPut, '应发出通用 edit（PUT /bugs/{id}）')
+  const sent = JSON.parse(String(editPut.body))
   assert.equal(sent.assignedTo, 'sunqi', 'assignedTo 不能被白名单过滤掉')
   assert.equal(sent.pri, 2, '同一请求里的其它字段照常放行')
 })
@@ -858,6 +928,11 @@ test('写操作返回 200 空体时判成功，不再重登后误报「空响应
       loginCount += 1
       return new Response(JSON.stringify(loginBody()), { status: 200 })
     }
+    // 需求同值预检会先 GET 一次现值：这里回一个"当前是别人"，
+    // 让指派真的发出去（本测试要验的是**写操作空体**的判定）。
+    if (path === '/stories/12005' && (init.method ?? 'GET') === 'GET') {
+      return new Response(JSON.stringify({ status: 'success', story: { id: 12005, assignedTo: 'someoneelse' } }), { status: 200 })
+    }
     // 关键：PUT 保存成功 = 200 + 空体（content-type 是 text/html）。
     return new Response('', { status: 200, headers: { 'content-type': 'text/html; charset=UTF-8' } })
   }
@@ -877,11 +952,156 @@ test('写操作返回 200 空体时判成功，不再重登后误报「空响应
   // 指派走专用的 /assignTo（它才会写 assigned 历史）；空体同样只该写一次。
   const puts = calls.filter((call) => call.method === 'PUT' && call.path.endsWith('/stories/12005/assignTo'))
   assert.equal(puts.length, 1, '写请求只该发一次，不能重试后再写一遍')
+})
+
+test('assign：需求的备注必须与指派同一个请求发出（并写进历史）', async (t) => {
+  const calls = []
+  const { client } = makeClient(t, (url, init = {}) => {
+    const path = url.pathname.replace('/biz/api.php/v2', '')
+    calls.push({ path, method: init.method ?? 'GET', body: init.body })
+    if (path.endsWith('/users/login')) return { body: loginBody() }
+    return { body: {} }
+  })
+
+  await client.assign('story', 12004, 'sunqi', '这个需求转给你跟进')
+  const put = calls.find((call) => call.method === 'PUT')
+  assert.ok(put, '应发出一次 PUT')
+  assert.equal(put.path, '/stories/12004/assignTo', '需求仍走专用 /assignTo')
+  const sent = JSON.parse(String(put.body))
+  assert.equal(sent.assignedTo, 'sunqi')
+  // 实测依据：story-assignTo 表单的 name 含 comment，所以专用端点收这个字段。
+  // 分两个请求发会产生"指派成功、备注丢失"的半成品，必须一次带齐。
+  assert.equal(sent.comment, '这个需求转给你跟进', '备注必须与指派一起发出')
   assert.equal(
-    calls.filter((call) => call.method === 'GET' && call.path.endsWith('/stories/12005')).length,
-    0,
-    '不应再为拿 title 而预读详情（专用端点不需要 title）',
+    calls.filter((call) => call.method === 'PUT').length,
+    1,
+    '备注与指派不能拆成两次写（否则可能只成功一半）',
   )
+})
+
+test('assign：缺陷的备注随专用 /assignTo 一起发出（不会静默丢弃）', async (t) => {
+  const calls = []
+  const { client } = makeClient(t, (url, init = {}) => {
+    const path = url.pathname.replace('/biz/api.php/v2', '')
+    calls.push({ path, method: init.method ?? 'GET', body: init.body })
+    if (path.endsWith('/users/login')) return { body: loginBody() }
+    return { body: {} }
+  })
+
+  await client.assign('bug', 90002, 'sunqi', '请按附件复现')
+  const put = calls.find((call) => call.method === 'PUT')
+  assert.equal(put.path, '/bugs/90002/assignTo', '缺陷走专用 /assignTo')
+  const sent = JSON.parse(String(put.body))
+  assert.equal(sent.assignedTo, 'sunqi')
+  // 实测依据（真机）：`PUT /bugs/{id}/assignTo` 写入的 assigned 历史里
+  // comment 就是这条备注；而通用 `PUT /bugs/{id}` 会静默忽略 assignedTo。
+  assert.equal(sent.comment, '请按附件复现', '备注必须与指派一起发出')
+})
+
+test('assign：不传备注时不发空的 comment 字段', async (t) => {
+  const calls = []
+  const { client } = makeClient(t, (url, init = {}) => {
+    const path = url.pathname.replace('/biz/api.php/v2', '')
+    calls.push({ path, method: init.method ?? 'GET', body: init.body })
+    if (path.endsWith('/users/login')) return { body: loginBody() }
+    // 需求同值预检要读到"当前是别人"，指派才会真的发出。
+    if (path === '/stories/12004') return { body: { status: 'success', story: { id: 12004, assignedTo: 'someoneelse' } } }
+    return { body: {} }
+  })
+
+  await client.assign('bug', 90002, 'sunqi')
+  await client.assign('story', 12004, 'sunqi', '   ') // 纯空白也视为没填
+  for (const call of calls.filter((c) => c.method === 'PUT')) {
+    const sent = JSON.parse(String(call.body))
+    assert.equal(sent.comment, undefined, `${call.path} 不该写入空的备注字段`)
+    assert.equal(sent.assignedTo, 'sunqi')
+  }
+})
+
+test('assign：需求指派给「同一个人」时短路并给出说明（禅道不写历史）', async (t) => {
+  const calls = []
+  const { client } = makeClient(t, (url, init = {}) => {
+    const path = url.pathname.replace('/biz/api.php/v2', '')
+    calls.push({ path, method: init.method ?? 'GET', body: init.body })
+    if (path.endsWith('/users/login')) return { body: loginBody() }
+    // 当前处理人就是目标 → 禅道会短路，不发写请求。
+    if (path === '/stories/12004') return { body: { status: 'success', story: { id: 12004, assignedTo: 'sunqi' } } }
+    return { body: {} }
+  })
+
+  const result = await client.assign('story', 12004, 'sunqi', '备注')
+  // 真机实测：`PUT /stories/{id}/assignTo` 在 old == new 时**不写任何 action**。
+  // 与其发一个静默无效的请求，不如直接告诉用户"处理人没变、禅道不会记历史"。
+  assert.equal(result.unchanged, true, '同值指派应标记 unchanged')
+  assert.match(String(result.note), /没有变化|不会.*历史/, '要给出可展示的说明')
+  assert.equal(
+    calls.filter((call) => call.method === 'PUT').length,
+    0,
+    '同值指派不该发写请求（发了也不会留下任何记录）',
+  )
+})
+
+test('assign：缺陷指派给「同一个人」仍照常发出（实测会写历史）', async (t) => {
+  const calls = []
+  const { client } = makeClient(t, (url, init = {}) => {
+    const path = url.pathname.replace('/biz/api.php/v2', '')
+    calls.push({ path, method: init.method ?? 'GET', body: init.body })
+    if (path.endsWith('/users/login')) return { body: loginBody() }
+    return { body: {} }
+  })
+
+  // 与需求不同：真机实测缺陷 `bug::assign()` 即使同值也会写一条 assigned 历史，
+  // 所以这里**不能**做同值短路，否则会吞掉用户本想要的那条记录。
+  const result = await client.assign('bug', 90002, 'sunqi')
+  assert.equal(result.unchanged, undefined, '缺陷同值指派不做短路')
+  const put = calls.find((call) => call.method === 'PUT')
+  assert.equal(put.path, '/bugs/90002/assignTo', '照常发出专用指派请求')
+})
+
+test('assign：任务的指派备注显式拒绝，而不是静默丢掉', async (t) => {
+  const calls = []
+  const { client } = makeClient(t, (url, init = {}) => {
+    const path = url.pathname.replace('/biz/api.php/v2', '')
+    calls.push({ path, method: init.method ?? 'GET', body: init.body })
+    if (path.endsWith('/users/login')) return { body: loginBody() }
+    return { body: {} }
+  })
+
+  // 实测任务编辑表单没有 comment 字段，所以备注无处可写。
+  // 若假装成功，用户会以为备注写进禅道了——必须明确报错。
+  await assert.rejects(
+    () => client.assign('task', 99001, 'sunqi', '顺手说一句'),
+    /任务的指派不支持备注/,
+    '任务带备注应明确报错',
+  )
+  assert.equal(
+    calls.filter((call) => call.method === 'PUT').length,
+    0,
+    '被拒绝时不该向禅道发出任何写请求',
+  )
+
+  // 不带备注时任务指派照常可用（回归：别把正常路径也拦了）。
+  await client.assign('task', 99001, 'sunqi')
+  const put = calls.find((call) => call.method === 'PUT')
+  assert.equal(put.path, '/tasks/99001', '任务指派仍走通用 edit')
+})
+
+test('act：assign 走 assign() 而不是通用动作表（需求才不会丢历史）', async (t) => {
+  const calls = []
+  const { client } = makeClient(t, (url, init = {}) => {
+    const path = url.pathname.replace('/biz/api.php/v2', '')
+    calls.push({ path, method: init.method ?? 'GET', body: init.body })
+    if (path.endsWith('/users/login')) return { body: loginBody() }
+    return { body: {} }
+  })
+
+  // 面板的 ActionBar 统一发 action='assign'。若它落进 ACTION_SPEC 当普通动作处理，
+  // 需求就会退回"改得动库但不写历史"的老毛病。
+  await client.act('story', 12004, 'assign', { assignedTo: 'sunqi', comment: '转派说明' })
+  const put = calls.find((call) => call.method === 'PUT')
+  assert.equal(put.path, '/stories/12004/assignTo', 'act(assign) 必须路由到专用端点')
+  const sent = JSON.parse(String(put.body))
+  assert.equal(sent.comment, '转派说明', '备注一并带出')
 })
 
 test('写操作的业务失败（status:fail）直接报错，不重登重试', async (t) => {

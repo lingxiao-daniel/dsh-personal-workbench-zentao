@@ -210,6 +210,102 @@ test('浮层复用同一个 ZentaoPanel（不是第二套界面）', () => {
   assert.match(mainSlot, /h\(ZentaoPanel, \{ t, floating: false \}\)/, '主区域也复用同一组件')
 })
 
+// ---------- 内容下限：窗口拉小后必须出现滚动条，而不是把内容裁掉 ----------
+
+test('内容下限：面板外包一层中间层（下限不能写在面板自己身上）', () => {
+  const floatFn = slice('function WorkbenchFloat(', 'const REFRESH = {')
+  // 面板根是"应用外壳"（height:100% + overflow:hidden + 列表内部滚动），被恰好缩到
+  // 外层滚动容器大小，于是外层永远没有溢出、内容被静默裁掉且没有滚动条（用户实测）。
+  // 修法是在面板外夹一层带**显式下限**的中间层。
+  const panelCall = floatFn.indexOf('h(ZentaoPanel, { t, floating: true })')
+  assert.ok(panelCall > 0, '浮层里应渲染 ZentaoPanel')
+  // 面板之前必须出现一个带两个下限的中间层，且该层与面板之间没有别的兄弟节点。
+  const before = floatFn.slice(0, panelCall)
+  assert.match(before, /minWidth: FLOAT_CONTENT_MIN_WIDTH/, '面板外要有显式宽度下限')
+  assert.match(before, /minHeight: FLOAT_CONTENT_MIN_HEIGHT/, '面板外要有显式高度下限')
+  assert.match(
+    floatFn.slice(Math.max(0, panelCall - 60), panelCall + 60),
+    /\},\s*h\(ZentaoPanel, \{ t, floating: true \}\)/,
+    '面板必须是那一层的子节点（紧跟其后），不能是兄弟关系',
+  )
+})
+
+test('内容下限：用显式数值，不能用 min-content（实测 min-content 被面板的 height:100% 压掉）', () => {
+  const floatFn = slice('function WorkbenchFloat(', 'const REFRESH = {')
+  assert.doesNotMatch(floatFn, /minHeight: 'min-content'/, "min-content 在面板 height:100% 下不生效（实测上下仍无滚动条）")
+  assert.match(floatFn, /minWidth: FLOAT_CONTENT_MIN_WIDTH/, '宽度下限要用显式数值')
+})
+
+test('内容下限：下限必须真的大于窗口最小尺寸（否则等于没夹）', () => {
+  const constants = slice('const FLOAT_MIN_WIDTH =', 'function WorkbenchFloat(')
+  // 极限值取自源码，避免硬编码漂移。
+  const nums = Object.fromEntries(
+    [...constants.matchAll(/const (FLOAT_[A-Z_]+) = (\d+)/g)].map((m) => [m[1], Number(m[2])]),
+  )
+  assert.ok(nums.FLOAT_CONTENT_MIN_HEIGHT > nums.FLOAT_MIN_HEIGHT, '内容高度下限要大于窗口高度下限')
+  assert.ok(nums.FLOAT_CONTENT_MIN_WIDTH > nums.FLOAT_MIN_WIDTH, '内容宽度下限要大于窗口宽度下限')
+})
+
+test('内容下限：宽度必须够 KPI 行排成一行（否则横向滚动条出现得太晚）', () => {
+  const constants = slice('const FLOAT_MIN_WIDTH =', 'function WorkbenchFloat(')
+  const nums = Object.fromEntries(
+    [...constants.matchAll(/const (FLOAT_[A-Z_]+) = (\d+)/g)].map((m) => [m[1], Number(m[2])]),
+  )
+  // 用户实测反馈：420 时"横向滚动条出现得太晚"——因为 flexWrap 会无限折行、
+  // 永不产生横向溢出，窗口缩到 420 前界面早已变形（KPI 两行、图示堆叠）。
+  // headless Chrome 扫描的临界点在 840~850，这里按布局算下限：
+  // 6 张 KPI 卡（flex-basis 108、最小 100）+ 按钮块（minWidth 104）+ gap 10×6
+  // + 面板左右留白 28 + 一点余量。
+  const fromSource = 6 * 108 + 104 + 10 * 6 + 28
+  assert.ok(
+    nums.FLOAT_CONTENT_MIN_WIDTH >= fromSource,
+    `宽度下限 ${nums.FLOAT_CONTENT_MIN_WIDTH} 不够 KPI 排成一行（按布局至少 ${fromSource}）`,
+  )
+  // 但也不能大到离谱：默认打开宽度上限是 1180，下限不该超过它。
+  assert.ok(nums.FLOAT_CONTENT_MIN_WIDTH <= 1180, '宽度下限不应超过默认最大宽度 1180')
+})
+
+test('内容下限：默认打开尺寸不得小于内容下限（否则一打开就顶着滚动条）', () => {
+  const floatFn = slice('function WorkbenchFloat(', 'const REFRESH = {')
+  // 曾出现的自相矛盾：下限高度 920，但默认高度上限写 860 —— 默认值反而比下限小。
+  const m = floatFn.match(/height: Math\.min\(Math\.max\((\d+), (FLOAT_\w+)\), Math\.max\((FLOAT_\w+), viewport\.height - 96\)\)/)
+  assert.ok(m, '默认高度应参与下限计算')
+  assert.equal(m[2], 'FLOAT_CONTENT_MIN_HEIGHT', '默认高度要以内容下限为下界')
+  assert.equal(m[3], 'FLOAT_CONTENT_MIN_HEIGHT', '视口较小时的兜底也要以内容下限为下界')
+  const cap = Number(m[1])
+  const constants = slice('const FLOAT_MIN_WIDTH =', 'function WorkbenchFloat(')
+  const nums = Object.fromEntries(
+    [...constants.matchAll(/const (FLOAT_[A-Z_]+) = (\d+)/g)].map((x) => [x[1], Number(x[2])]),
+  )
+  assert.ok(cap >= nums.FLOAT_CONTENT_MIN_HEIGHT, `默认高度上限 ${cap} 不得小于内容下限 ${nums.FLOAT_CONTENT_MIN_HEIGHT}`)
+})
+
+test('内容下限：高度必须真的够列表显示（实测固定区 679px）', () => {
+  const constants = slice('const FLOAT_MIN_WIDTH =', 'function WorkbenchFloat(')
+  const nums = Object.fromEntries(
+    [...constants.matchAll(/const (FLOAT_[A-Z_]+) = (\d+)/g)].map((x) => [x[1], Number(x[2])]),
+  )
+  // 实测（headless Chrome 量真实 DOM）：固定区（头部/页签/新鲜度/风险条/图示/gap）≈ 679px。
+  // 列表还要留出「工具条 38 + 至少 2~3 张卡（每张 56+8）」≈ 200。
+  const FIXED_MEASURED = 679
+  const LIST_MIN = 200
+  assert.ok(
+    nums.FLOAT_CONTENT_MIN_HEIGHT >= FIXED_MEASURED + LIST_MIN,
+    `内容高度下限 ${nums.FLOAT_CONTENT_MIN_HEIGHT} 不足以让列表可见（至少要 ${FIXED_MEASURED + LIST_MIN}）`,
+  )
+})
+
+test('内容下限：窄屏（stacked）不加下限（否则手机上凭空多出横向滚动条）', () => {
+  const floatFn = slice('function WorkbenchFloat(', 'const REFRESH = {')
+  assert.match(floatFn, /stacked \? null : \{ minWidth: FLOAT_CONTENT_MIN_WIDTH, minHeight: FLOAT_CONTENT_MIN_HEIGHT \}/, '窄屏要跳过下限')
+})
+
+test('内容下限：外层滚动容器仍在（下限生效时由它出滚动条）', () => {
+  const floatFn = slice('function WorkbenchFloat(', 'const REFRESH = {')
+  assert.match(floatFn, /overflow: 'auto'/, '外层必须可滚动')
+  assert.match(floatFn, /minHeight: 0/, '外层要允许被压缩（否则 flex 子项不肯让位）')
+})
+
 test('模式切换按钮：两个方向都可点（右键不是唯一入口，否则没人发现）', () => {
   const toggle = slice('function ModeToggle(', 'const REFRESH = {')
   assert.match(toggle, /floating \? FLOAT\.set\(false\) : openFloat\(\)/, '浮层里点它回主区域，主区域点它转浮层')

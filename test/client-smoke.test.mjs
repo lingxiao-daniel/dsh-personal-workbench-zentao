@@ -336,17 +336,56 @@ function loadActionsFor() {
   return factory(t)
 }
 
-test('需求按钮集：已关闭时不再给「关闭/变更」，只给激活+编辑', () => {
+test('需求按钮集：总是有独立「指派」，已关闭时不给「关闭/变更」', () => {
   const actionsFor = loadActionsFor()
   const t = (key) => key
   const ids = (item) => actionsFor('story', item, t).map((action) => action.id)
 
-  // 未关闭：编辑 / 变更 / 关闭
-  assert.deepEqual(ids({ status: 'active', title: 'x' }), ['edit', 'change', 'close'],
-    '未关闭的需求才该有变更与关闭')
-  // 已关闭：只给激活 + 编辑。再给「关闭」是无效按钮（禅道会拒绝）。
-  assert.deepEqual(ids({ status: 'closed', title: 'x' }), ['activate', 'edit'],
-    '已关闭的需求不能出现「关闭」按钮，也不该出现「变更」')
+  // 未关闭：指派 / 编辑 / 变更 / 关闭
+  assert.deepEqual(ids({ status: 'active', title: 'x' }), ['assign', 'edit', 'change', 'close'],
+    '未关闭的需求才该有变更与关闭；「指派」应是独立按钮')
+  // 已关闭：指派 + 激活 + 编辑。再给「关闭」是无效按钮（禅道会拒绝）。
+  assert.deepEqual(ids({ status: 'closed', title: 'x' }), ['assign', 'activate', 'edit'],
+    '已关闭的需求不能出现「关闭」按钮，也不该出现「变更」；但仍可重新指派')
+})
+
+test('需求「指派」带备注输入框（备注要能同步到禅道）', () => {
+  const actionsFor = loadActionsFor()
+  const t = (key) => key
+  const assign = actionsFor('story', { status: 'active', title: 'x' }, t).find((a) => a.id === 'assign')
+  assert.ok(assign, '需求必须有独立的指派动作')
+  const keys = assign.fields.map((field) => field.key)
+  assert.deepEqual(keys, ['assignedTo', 'comment'], '指派表单要同时收集处理人与备注')
+  // 处理人必填（否则会走到 Host 才报错）；备注可选。
+  assert.equal(assign.fields.find((f) => f.key === 'assignedTo').required, true,
+    '指派时处理人必填')
+  assert.equal(assign.fields.find((f) => f.key === 'comment').kind, 'textarea', '备注用多行输入')
+})
+
+test('缺陷「指派」是独立动作且带备注输入框', () => {
+  const actionsFor = loadActionsFor()
+  const t = (key) => key
+  for (const status of ['active', 'resolved', 'closed']) {
+    const assign = actionsFor('bug', { status, title: 'b' }, t).find((a) => a.id === 'assign')
+    assert.ok(assign, `缺陷(${status}) 必须有独立指派动作`)
+    assert.deepEqual(
+      assign.fields.map((field) => field.key),
+      ['assignedTo', 'comment'],
+      '缺陷指派要能同时填处理人与备注（备注会写进禅道指派历史）',
+    )
+  }
+})
+
+test('任务「指派」不给备注输入框（禅道任务表单实测无 comment 字段）', () => {
+  const actionsFor = loadActionsFor()
+  const t = (key) => key
+  const assign = actionsFor('task', { status: 'wait', name: 't' }, t).find((a) => a.id === 'assign')
+  // 目前任务不给独立指派（任务在编辑里带处理人）；若将来加，也**不得**带 comment，
+  // 否则会出现"界面能填备注、禅道里没有"的假象。
+  if (assign) {
+    const keys = assign.fields.map((field) => field.key)
+    assert.ok(!keys.includes('comment'), '任务指派不能带备注字段')
+  }
 })
 
 test('三种对象都不提供删除按钮（高危操作去禅道做）', () => {

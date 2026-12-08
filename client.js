@@ -48,6 +48,8 @@ window.__ModuleLoader__.load({
       'write.failed': '保存失败',
       'act.resolve': '解决',
       'act.close': '关闭',
+      'act.assign': '指派',
+      'act.assignUnchanged': '处理人没有变化，禅道不会为同值指派生成历史记录。',
       'act.activate': '激活',
       'act.edit': '编辑',
       'act.start': '开始',
@@ -426,6 +428,8 @@ window.__ModuleLoader__.load({
       'write.failed': 'Save failed',
       'act.resolve': 'Resolve',
       'act.close': 'Close',
+      'act.assign': 'Assign',
+      'act.assignUnchanged': 'The assignee is unchanged; Zentao does not record history for an identical assignment.',
       'act.activate': 'Activate',
       'act.edit': 'Edit',
       'act.start': 'Start',
@@ -1317,7 +1321,12 @@ window.__ModuleLoader__.load({
 
       const fields =
         action === 'assign'
-          ? [{ key: 'assignedTo', kind: 'owner', label: t('field.assignee'), required: true }]
+          // 批量指派的备注：任务不支持（禅道任务表单无 comment 字段），
+          // 所以对任务不给输入框，避免"填了却没写进去"。
+          ? [
+              { key: 'assignedTo', kind: 'owner', label: t('field.assignee'), required: true },
+              ...(kind === 'task' ? [] : [{ key: 'comment', kind: 'textarea', label: t('field.comment') }]),
+            ]
           : action === 'close'
             ? kind === 'story'
               ? [
@@ -1337,7 +1346,9 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setError('')
         try {
-          const body = { kind, ids, action: action === 'assign' ? 'edit' : action, fields: values }
+          // 走真正的 assign 动作（而不是伪装成 edit）：需求的指派必须经专用
+          // /assignTo 才会留下 assigned 历史；伪装成 edit 会让需求"改了处理人但没记录"。
+          const body = { kind, ids, action, fields: values }
           const payload = await api('/batch', { method: 'POST', body })
           REFRESH.emit()
           setResult(payload)
@@ -2536,6 +2547,62 @@ window.__ModuleLoader__.load({
     const FLOAT_STACK_BREAKPOINT = 768
 
     /**
+     * 浮层**内容**的最小尺寸——"再小就让整窗外层滚动，而不是把内容裁掉"的下限。
+     *
+     * 为什么必须有它：面板根是一个"应用外壳"（`height:100%` + `minHeight:0` +
+     * `overflow:hidden`，头部/工具条/KPI/图示固定高度，只有列表**内部**滚动）。
+     * 它会被**恰好**缩到外层滚动容器的大小，于是外层**永远没有可滚动的溢出**——
+     * 窗口拉小后固定区之外的内容被直接裁掉：列表高度归零，而且**没有任何滚动条**
+     * 能把它们找回来（用户实测到的"调整浮层大小后没有上下/左右滚动条"）。
+     *
+     * 修法：下限**不能**写在面板自己身上（那会破坏列表内部滚动与头部吸顶），
+     * 要写在面板外面加的一层"中间层"上。窗口大于下限时该层等于窗口、
+     * 面板照常内部滚动；窗口小于下限时该层撑住内容高度/宽度，外层容器就真的
+     * 产生上下与左右滚动条。
+     *
+     * ⚠️ 试过但**不可行**：中间层写 `minHeight:'min-content'`（也试过 `fit-content`、
+     * 以及把 `min-content` 挪到面板自己身上）。面板的 `height:100%` + 各级 `min-height:0`
+     * 会把 min-content 贡献压成 0，实测该层仍被压到容器高度——**上下依然没有滚动条**。
+     * 所以这里只能用**显式数值**下限（已用 headless Chrome 逐个变体实测过）。
+     *
+     * 取值依据（**按真实渲染量出来的**，别随意调小；宁可略大）：
+     *
+     * 高度 = **固定区实测 679px** + 要留给列表的可用高度。
+     *   - 固定区（实测，含面板留白/gap）＝头部 46 + 页签 34 + 新鲜度 28
+     *     + **风险条 116（KPI 折行 + 两个按钮）** + **图示区 379（到期热力图 4 周）**
+     *     + 各处 gap ≈ 679。
+     *   - 列表再留 **~240**（列表卡片 = 工具条 38 + 列体 ~200，能显示 2~3 张卡）→ **920**。
+     *
+     * 🔴 **踩过的坑（两次，都是"值取小了"）**：
+     *   1. 第一版按"图示 ~180"估出 **560** → 热力图仍被裁掉且不出滚动条；
+     *   2. 第二版按"图示 ~287、固定区 ~651"估出 **780** → 滚动条出来了，但
+     *      固定区实测要 **679**，只剩 89px 给列表卡片（**列体仅 16px**，就是一条线）——
+     *      表现成"滚到底了列表还是看不见"。
+     *   结论：**这个值必须用真实 DOM 量，不能按印象估算**（实测方法见下）。
+     *
+     * 实测判据（headless Chrome 量 DOM）：某下限下「列体高度 ≥ 100 且 列体内部可滚」才算够用。
+     *   | 下限 | 列表卡片 | 列体 | 可用？ |
+     *   |---|---|---|---|
+     *   | 780 | 89 | **16** | ❌ 只显示一条线 |
+     *   | 920 | 229 | **132** | ✅ |
+     *
+     * - 宽度：**850**。实测（headless Chrome 逐 10px 扫描）这次要按"布局是否还成立"定，
+     *   而不是"字还放不放得下"：
+     *   | 窗口宽 | 工具条行数 | KPI 行数 | 图示两块并排 |
+     *   |---|---|---|---|
+     *   | ≤ 840 | 4 行 | 2 行 | ❌ 换行堆叠 |
+     *   | ≥ 850 | 2~3 行 | **1 行** | ✅ 并排 |
+     *   也就是说窗口再窄，界面虽然"还能显示"，但已经换了形态（KPI 折成两行、
+     *   图示上下堆叠、工具条排到 4 行）——这正是用户说的"横向滚动条出现得太晚"。
+     *   临界点在 840~850 之间，取 **850**：这样窗口一旦窄于 850，内容就钉在 850 渲染，
+     *   既出现横向滚动条、又保证渲染出来的仍是"并排"这种正常形态。
+     *   ⚠️ 之所以不能只靠 `flexWrap`：内容可以无限折行、永远不产生横向溢出，
+     *   于是外层永远不滚——必须靠这个下限把"变形前"的宽度钉住。
+     */
+    const FLOAT_CONTENT_MIN_WIDTH = 850
+    const FLOAT_CONTENT_MIN_HEIGHT = 920
+
+    /**
      * 读回浮层的位置与尺寸（复用批次 1 的偏好层）。
      * 任何非法值都回退到默认，绝不让脏数据把窗口丢到看不见的地方。
      */
@@ -2601,8 +2668,13 @@ window.__ModuleLoader__.load({
       const [rect, setRect] = useState(() => {
         const viewport = viewportSize()
         const saved = readFloatRect() ?? {
-          width: Math.min(1180, Math.max(FLOAT_MIN_WIDTH, viewport.width - 96)),
-          height: Math.min(860, Math.max(FLOAT_MIN_HEIGHT, viewport.height - 96)),
+          // 默认尺寸要**至少**够内容下限，否则一打开就顶着滚动条。
+          // 上限 1180/960 是"再大也没必要"的人体工学上限，而不是"能放多大"——
+          // 它必须 ≥ 内容下限，否则默认值反而比下限还小（曾出现"下限 920、
+          // 默认高 860"的矛盾，一打开就带滚动条）。
+          // 视口比下限还小时会被 clampFloatRect 收窄，那种情况下面滚是对的。
+          width: Math.min(Math.max(1180, FLOAT_CONTENT_MIN_WIDTH), Math.max(FLOAT_CONTENT_MIN_WIDTH, viewport.width - 96)),
+          height: Math.min(Math.max(960, FLOAT_CONTENT_MIN_HEIGHT), Math.max(FLOAT_CONTENT_MIN_HEIGHT, viewport.height - 96)),
           left: 48,
           top: 40,
         }
@@ -2780,7 +2852,30 @@ window.__ModuleLoader__.load({
               boxShadow: '0 18px 48px rgba(15,23,42,0.22)',
             },
           },
-          h(ZentaoPanel, { t, floating: true }),
+          // 中间层：给内容一个**显式尺寸下限**，让"窗口被拉得比内容还小"时
+          // 由**这一层外层滚动容器**出滚动条，而不是把内容裁掉。
+          //
+          // 为什么不能直接把 minWidth/minHeight 写在面板上：面板根是"应用外壳"，
+          // 它的 `overflow:hidden` + 内部列表滚动是主区域/浮层两种模式共用的；
+          // 给它加下限会让列表永远撑开、头部不再吸顶，等于改坏了面板本身。
+          // 夹一层就只在"窗口太小"这个场景生效，窗口够大时该层等于窗口、行为不变。
+          //
+          // 窄屏（stacked）**不加下限**：那时浮层是铺满屏幕的，内容按窄屏自适应
+          // （工具条换行、看板横向滚动），强行给一个 420 的下限只会在手机上凭空
+          // 多出一条横向滚动条。
+          h(
+            'div',
+            {
+              style: {
+                display: 'flex',
+                flexDirection: 'column',
+                width: '100%',
+                height: '100%',
+                ...(stacked ? null : { minWidth: FLOAT_CONTENT_MIN_WIDTH, minHeight: FLOAT_CONTENT_MIN_HEIGHT }),
+              },
+            },
+            h(ZentaoPanel, { t, floating: true }),
+          ),
         ),
         // 右下角缩放把手（窄屏不显示）。
         stacked
@@ -2965,11 +3060,34 @@ window.__ModuleLoader__.load({
     function actionsFor(kind, item, t) {
       const comment = { key: 'comment', kind: 'textarea', label: t('field.comment') }
       const owner = { key: 'assignedTo', kind: 'owner', label: t('field.assignedTo') }
+      /**
+       * 「指派」动作（独立按钮，不再藏在编辑里）。
+       *
+       * 为什么单独给一个动作：用户问的正是"详情里缺指派按钮、只能进编辑改处理人"。
+       * 编辑表单换处理人既难发现，又容易顺带改动别的字段；指派应当是一等操作。
+       *
+       * 备注字段只给**支持它**的对象：
+       *  - 需求：`PUT /stories/{id}/assignTo` 接受 comment（实测指代表单含该字段）
+       *  - 缺陷：`PUT /bugs/{id}`（通用 edit）接受 comment（实测指代表单含该字段）
+       *  - 任务：实测编辑表单**没有** comment 字段，故不给备注输入框
+       *    （避免"界面能填、禅道里没有"的假象）。
+       */
+      const assign = (withComment) => ({
+        id: 'assign',
+        label: t('act.assign'),
+        // 处理人在「指派」里是**必填**：空着提交会走到 Host 才报错，
+        // 不如在提交前就拦住（ActionBar 会校验 required 并给出字段名）。
+        fields: withComment
+          ? [{ ...owner, required: true }, comment]
+          : [{ ...owner, required: true }],
+      })
       // 注意：三种对象**都不提供删除**。删除不可逆，且禅道是团队共享数据，
       // 高危操作一律去禅道网页做（面板只提供可留痕、可追溯的流转动作）。
 
       if (kind === 'bug') {
         const list = []
+        // 指派与状态无关：任何未删除的缺陷都可能需要转派（含已解决/已关闭后重新指回）。
+        list.push(assign(true))
         if (item.status !== 'resolved' && item.status !== 'closed') {
           list.push({
             id: 'resolve',
@@ -3050,7 +3168,16 @@ window.__ModuleLoader__.load({
       }
 
       const list = []
-      // 已关闭的需求：只给「激活」（重新打开）+「编辑」。
+      /**
+       * 「指派」作为**独立动作**（用户诉求 1：需求详情里缺指派按钮、被藏进编辑）。
+       *
+       * 需求走 Host 的 `assign()` → 专用 `PUT /stories/{id}/assignTo`，
+       * 该端点既写 `assigned` 历史、也接受 comment（实测指代表单字段为
+       * `assignedTo, comment, ...`）——所以备注能同步到禅道。
+       * 不能走通用 edit：它换处理人**不留痕**（story::update 的比较字段集不含 assignedTo）。
+       */
+      list.push(assign(true))
+      // 已关闭的需求：只给「指派」「激活」（重新打开）+「编辑」。
       // 不能再给「关闭」——已关闭的再关闭会被禅道拒绝，那是无效按钮。
       // 「变更」也不给：它对已关闭需求没有意义（变更会走评审流程并要求版本推进）。
       if (item.status === 'closed') {
@@ -3369,10 +3496,18 @@ window.__ModuleLoader__.load({
         try {
           const missing = (open?.fields ?? []).find((field) => field.required && !String(values[field.key] ?? '').trim())
           if (missing) throw new Error(fill(t('act.required'), { field: missing.label }))
-          await api('/action', { method: 'POST', body: { kind, id: item.id, action: open.id, fields: values } })
+          const payload = await api('/action', { method: 'POST', body: { kind, id: item.id, action: open.id, fields: values } })
           setOpen(null)
           REFRESH.emit()
           onDone?.()
+          /**
+           * 禅道对**同值指派**不写历史（需求侧实测）。
+           * 如果不告诉用户，表现就是"点完指派，禅道里什么都没发生"——
+           * 与"操作失败了"无法区分。所以这里把 Host 的说明弹出来。
+           */
+          if (payload?.unchanged === true) {
+            window.alert(payload.note ?? t('act.assignUnchanged'))
+          }
         } catch (problem) {
           setError(problem instanceof Error ? problem.message : String(problem))
         } finally {

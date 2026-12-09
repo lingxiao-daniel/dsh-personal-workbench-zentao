@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-437%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-444%20passing-brightgreen.svg)
 
 **Why it exists**: Zentao's "my todo" only covers work that lives inside Zentao.
 Real work also includes things that never enter it — waiting on someone's reply,
@@ -39,6 +39,11 @@ tens of thousands of bugs; without scoping you would drown in irrelevant items.
 | **Bugs** | created-by-me ∪ assigned-to-me. Other people's bugs never appear, and are never cached |
 | **Stories** | everything you took part in, across the **full lifecycle** (including closed) — see below |
 | **Tasks** | the server-side "my tasks" view |
+
+> The bug list **pages through everything** the server reports; there is no hidden
+> "first 1000 only" cap. One product measured 1754 in-scope bugs, of which the old
+> implementation showed 1000 with no warning. All are reachable now, and if a
+> truncation ever happens the UI says so explicitly.
 
 ### Stories: tracked through to closure
 
@@ -318,7 +323,7 @@ Want to contribute, or modify it yourself? Read these two documents first:
 Run the tests:
 
 ```bash
-npm test              # 437 unit tests (node:test, zero third-party dependencies)
+npm test              # 444 unit tests (node:test, zero third-party dependencies)
 ```
 
 ---

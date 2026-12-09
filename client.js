@@ -284,6 +284,10 @@ window.__ModuleLoader__.load({
       // 数据范围提示：个人工作台只显示与我相关的缺陷，避免被全公司的缺陷淹没。
       'bugs.scope.hint': '仅显示我创建的或指派给我的缺陷',
       'bugs.scope.unavailable': '拿不到当前禅道账号，无法判定缺陷归属',
+      // 截断提示：正常情况下不该出现（客户端会循环翻页取满）。
+      // 留着是为了让"数据莫名少一截"永远有话说，而不是静默丢弃——
+      // 静默截断曾把产品 #63 的 754 条缺陷变成用户翻不到、界面也不提示的黑洞。
+      'bugs.truncated': '已达单次上限，仅显示 {shown} / {total} 条',
       'bugs.detail': '缺陷详情',
       'bugs.steps': '重现步骤',
       'bugs.stepImages': '步骤截图',
@@ -664,6 +668,8 @@ window.__ModuleLoader__.load({
       // Data-scope hint: this is a personal workbench, so only my bugs are listed.
       'bugs.scope.hint': 'Only bugs you created or that are assigned to you',
       'bugs.scope.unavailable': 'No ZenTao account available, so bug ownership cannot be determined',
+      // Truncation notice: should not normally appear (the client pages through everything).
+      'bugs.truncated': 'Single-request limit reached; showing {shown} of {total}',
       'bugs.detail': 'Bug detail',
       'bugs.steps': 'Steps',
       'bugs.stepImages': 'Step screenshots',
@@ -5187,10 +5193,45 @@ window.__ModuleLoader__.load({
         const isCurrent = latest()
         setState({ kind: 'loading' })
         try {
-          // 一次拿全量（recPerPage 上限 1000），前端再筛选分页，避免翻页丢筛选结果。
-          const body = await api(`/bugs?product=${product}&status=${serverView}&page=1&limit=1000`)
-          if (!isCurrent()) return
-          setState({ kind: 'ready', bugs: body.bugs ?? [], scope: body.scope ?? null })
+          // 拿全量后再在前端筛选分页，避免"筛选只在当前页内生效"这种静默错误。
+          //
+          // 必须**循环翻页**：服务端单页上限是 1000，而产品级缺陷数可以远超它
+          // （实测产品 #63 有 1754 条），只取 page=1 会让第 1001 条起**没有任何入口**——
+          // 界面上既不提示"还有 N 条未显示"，翻页控件也到不了，用户只会觉得数据莫名少一截。
+          // 服务端本来就是全量扫完再切片（见 index.js 的 pageOf），
+          // 多翻一页是**缓存命中**（实测 0ms / 0 次禅道往返），所以循环取满是廉价的。
+          const PAGE_SIZE = 1000
+          // 防御上限：即使 recTotal 异常大（或服务端 pager 有 bug）也不会无限循环。
+          const MAX_PAGES = 50
+          const collected = []
+          const seenIds = new Set()
+          let scope = null
+          let recTotal = 0
+          let pageID = 1
+          for (; pageID <= MAX_PAGES; pageID += 1) {
+            const body = await api(
+              `/bugs?product=${product}&status=${serverView}&page=${pageID}&limit=${PAGE_SIZE}`,
+            )
+            if (!isCurrent()) return
+            if (pageID === 1) {
+              scope = body.scope ?? null
+              recTotal = Number(body.pager?.recTotal ?? 0)
+            }
+            const rows = Array.isArray(body.bugs) ? body.bugs : []
+            for (const bug of rows) {
+              // 越界页可能重复吐最后一页，按 id 去重兜底。
+              const id = Number(bug?.id ?? 0)
+              if (id > 0) {
+                if (seenIds.has(id)) continue
+                seenIds.add(id)
+              }
+              collected.push(bug)
+            }
+            if (rows.length === 0) break
+            if (recTotal > 0 && collected.length >= recTotal) break
+            if (rows.length < PAGE_SIZE) break
+          }
+          setState({ kind: 'ready', bugs: collected, scope, recTotal, truncated: recTotal > collected.length })
         } catch (error) {
           if (!isCurrent()) return
           setState({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
@@ -5390,6 +5431,15 @@ window.__ModuleLoader__.load({
               { style: { fontSize: 11.5, color: C.dim } },
               state.kind === 'ready' ? fill(t('bugs.total'), { n: bugs.length }) : '',
             ),
+            // 截断必须可见：宁可显式告诉用户"还有 N 条没显示"，
+            // 也不要让他对着一个残缺的列表却以为这就是全部。
+            state.kind === 'ready' && state.truncated === true
+              ? h(
+                  'span',
+                  { style: { fontSize: 11.5, color: C.warn, fontWeight: 600 } },
+                  fill(t('bugs.truncated'), { shown: raw.length, total: state.recTotal ?? raw.length }),
+                )
+              : null,
             h(Button, { onClick: () => selection.replace(shown.map((bug) => bug.id)) }, t('batch.selectAll')),
             h(Button, { onClick: () => void load() }, t('panel.refresh')),
           ),

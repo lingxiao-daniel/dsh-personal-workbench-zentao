@@ -18,7 +18,7 @@
 ## 开发命令
 
 ```bash
-npm test              # 437 项单元测试（node:test，零第三方依赖）
+npm test              # 444 项单元测试（node:test，零第三方依赖）
 npm run pack:check    # 打包自检：凭据 / 文件清单 / 路径 / 任务 ID 形态 / 包内相对链接
 npm run pack:audit    # 内容反查：拿本机真实数据搜包与整个工作副本
 pnpm pack             # 产出 tgz
@@ -99,7 +99,7 @@ test/*.test.mjs         node:test 单元测试
 |---|---|---|
 | GET | `/workitems` | 总览。参数：`source` / `risk` / `status` / `owner` / `keyword` / `limit` / `includeDone` / `refresh`。默认排除已完成/已关闭；`includeDone=1` 才返回；显式传 `status=done` 时不受默认过滤影响。`refresh=1` 跳过禅道侧聚合缓存重新扫描；响应带 `freshness`（`generatedAt` / `cached` / `stale` / `partial`）。 |
 | GET | `/mine` | 禅道「我的待办」聚合；`refresh=1` 强制重新扫描。响应带 `scopeNotes`：**作用域快路径实际走没走、没走的原因**。这样"还是慢"时能立刻分清是**回退**还是**失效**。 |
-| GET | `/bugs` | 缺陷列表（`product` / `status` / `page` / `limit`）。**只返回我创建的或指派给我的**，响应带 `scope: { account, onlyMine, unavailable }`。 |
+| GET | `/bugs` | 缺陷列表（`product` / `status` / `page` / `limit`）。**只返回我创建的或指派给我的**，响应带 `scope: { account, onlyMine, unavailable }`。单页上限 1000，**客户端负责循环翻页取满**（`pager.recTotal`）；`truncated` 标记用于"万一仍被截断"时显式提示。 |
 | GET | `/stories` | **我参与的需求**（全生命周期，含已关闭）。归属与范围由业务层统一决定，不再接受 `product`/`status` 透传；`refresh=1` 强制重扫。每条带 `needsAction`；响应带 `scope: { account, onlyMine, unavailable, degraded, notices, counts }`。 |
 | GET | `/bootstrap` | 启动数据（当前账号、产品、迭代、人员）。 |
 | GET | `/bug` / `/task` / `/story` | 按 `id` 取详情。 |

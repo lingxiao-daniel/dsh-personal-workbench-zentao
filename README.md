@@ -5,7 +5,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-437%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-444%20passing-brightgreen.svg)
 
 **为什么需要它**：禅道的"我的待办"只覆盖禅道内部的工作流，而实际工作里
 还有"等别人回复""写文档""准备发布"这类不进禅道的事。这个插件把两者放在一起排优先级，
@@ -35,6 +35,10 @@
 | **缺陷** | 「我创建的」∪「指派给我的」，别人的缺陷一律不出现、也不落盘 |
 | **需求** | 我参与过的**全生命周期**（含已关闭），见下 |
 | **任务** | 服务端「我的」视图 |
+
+> 缺陷列表会**循环翻页取满**服务端返回的全部条目，不设"只看前 1000 条"的隐式上限。
+> 实测某产品作用域内 1754 条，旧实现只显示 1000 条且不提示；
+> 现在全部可达，万一仍被截断界面会显式说明。
 
 ### 需求：跟踪到关闭
 
@@ -298,7 +302,7 @@ dsh plugin --profile web remove @workspace/dsh-personal-workbench
 快速跑测试：
 
 ```bash
-npm test              # 437 项单元测试（node:test，零第三方依赖）
+npm test              # 444 项单元测试（node:test，零第三方依赖）
 ```
 
 ---

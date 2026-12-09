@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-460%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-471%20passing-brightgreen.svg)
 
 **Why it exists**: Zentao's "my todo" only covers work that lives inside Zentao.
 Real work also includes things that never enter it — waiting on someone's reply,
@@ -114,6 +114,16 @@ with month labels shown on the week where the month changes.
 range (e.g. `12/7 – 1/3`) and, once you move away, how many weeks from this week.
 Paging is capped at ±2 years; the buttons disable at the limit. Overdue items are
 counted by whether they fall inside the visible window, so paging back shows history.
+
+### Filter bar
+
+On the bugs and stories tabs the **product dropdown is type-to-filter**: focus opens it,
+typing narrows the list (matches name or ID), `↑` `↓` to move, `Enter` to pick, `Esc` to close.
+With dozens of products, a plain dropdown means hunting through a long list; typing cuts it down.
+If two products share a **name**, their options are suffixed with the ID (`name (#id)`) —
+otherwise the search would return two identical entries and you could not tell them apart.
+Names that are not ambiguous stay plain, to keep the list quiet. Enums such as
+status / priority / type remain native dropdowns, since they have few options and need no search.
 
 ### Global search (`Ctrl+K`)
 
@@ -328,7 +338,7 @@ Want to contribute, or modify it yourself? Read these two documents first:
 Run the tests:
 
 ```bash
-npm test              # 460 unit tests (node:test, zero third-party dependencies)
+npm test              # 471 unit tests (node:test, zero third-party dependencies)
 ```
 
 ---

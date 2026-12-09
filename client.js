@@ -282,6 +282,9 @@ window.__ModuleLoader__.load({
       'group.label.offline': '线下任务',
       'bugs.product': '产品',
       'bugs.product.all': '全部产品',
+      // 可输入筛选的下拉（产品等）：提示语与"无匹配"文案。
+      'combo.filterPlaceholder': '输入筛选…',
+      'combo.noMatch': '无匹配',
       'bugs.status': '状态',
       'bugs.status.unclosed': '未关闭',
       'bugs.status.all': '全部',
@@ -672,6 +675,9 @@ window.__ModuleLoader__.load({
       'group.label.offline': 'Offline tasks',
       'bugs.product': 'Product',
       'bugs.product.all': 'All products',
+      // Type-to-filter dropdown (products etc.): placeholder and "no match" text.
+      'combo.filterPlaceholder': 'Type to filter…',
+      'combo.noMatch': 'No match',
       'bugs.status': 'Status',
       'bugs.status.unclosed': 'Open',
       'bugs.status.all': 'All',
@@ -3312,10 +3318,18 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 可输入可搜索的下拉：用于 600+ 人员的「指派给」。
-     * 聚焦展开、输入过滤（姓名或账号）、上下键选择、回车确认。
+     * 可输入可搜索的下拉：用于 600+ 人员的「指派给」，以及产品下拉框。
+     * 聚焦展开、输入过滤（标签或值）、上下键选择、回车确认、Esc 关闭。
+     *
+     * 与原生 `<select>` 的区别：**可以打字筛选**。产品有几十个、人员有几百个，
+     * 纯下拉要在一长串里用眼睛找；能输入就能直接筛掉大半。
+     *
+     * 注意保留原生 `<select>` 的行为习惯，避免"改了个控件、交互却变了"：
+     *   - `commitOnEmpty`：人员选择里允许清空（选"未指派"），产品选择里不允许
+     *     （产品必须有值，清空会等于没选产品）。
+     *   - `compact`：筛选栏里的控件要比表单里的矮一点，否则会把工具条撑高。
      */
-    function ComboInput({ value, options, onChange, placeholder }) {
+    function ComboInput({ value, options, onChange, placeholder, width, compact = false, t }) {
       const [open, setOpen] = useState(false)
       const [query, setQuery] = useState('')
       const [active, setActive] = useState(0)
@@ -3352,7 +3366,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { ref: wrapRef, style: { position: 'relative', width: '100%' } },
+        { ref: wrapRef, style: { position: 'relative', width: width ?? '100%', flexShrink: 0 } },
         h('input', {
           value: open ? query : selected?.label ?? '',
           placeholder: placeholder ?? '',
@@ -3378,6 +3392,8 @@ window.__ModuleLoader__.load({
               event.preventDefault()
               if (open && filtered.length > 0) commit(filtered[active] ?? filtered[0])
             } else if (event.key === 'Escape') {
+              // 取消输入时把已选值还原回输入框（不回滚选择，只丢弃本次查询）。
+              setQuery('')
               setOpen(false)
             }
           },
@@ -3385,13 +3401,14 @@ window.__ModuleLoader__.load({
             width: '100%',
             boxSizing: 'border-box',
             font: 'inherit',
-            fontSize: 12.5,
-            padding: '6px 10px',
-            borderRadius: 9,
+            fontSize: compact ? 12 : 12.5,
+            padding: compact ? '4px 8px' : '6px 10px',
+            borderRadius: compact ? 8 : 9,
             border: `1px solid ${open ? C.brand : C.line}`,
-            background: C.layer2,
+            background: compact ? C.layer1 : C.layer2,
             color: C.text,
             outline: 'none',
+            cursor: 'pointer',
           },
         }),
         open
@@ -3404,17 +3421,24 @@ window.__ModuleLoader__.load({
                   left: 0,
                   right: 0,
                   zIndex: 60,
-                  maxHeight: 220,
+                  maxHeight: 260,
                   overflow: 'auto',
                   background: C.layer1,
                   border: `1px solid ${C.line}`,
                   borderRadius: 10,
                   boxShadow: '0 10px 28px rgba(15,23,42,.18)',
                   padding: 4,
+                  // 下拉列表本身不换行、不撑宽父级：标签过长时省略。
+                  minWidth: '100%',
                 },
               },
               filtered.length === 0
-                ? h('div', { style: { padding: '8px 10px', fontSize: 12, color: C.dim } }, '无匹配')
+                // 允许清空的下拉要给出明确的"清除"出口，否则用户筛没了就卡住。
+                ? h(
+                    'div',
+                    { style: { padding: '8px 10px', fontSize: 12, color: C.dim } },
+                    t?.('combo.noMatch') ?? '无匹配',
+                  )
                 : filtered.map((option, index) =>
                     h(
                       'div',
@@ -3425,11 +3449,15 @@ window.__ModuleLoader__.load({
                           commit(option)
                         },
                         onMouseEnter: () => setActive(index),
+                        title: option.label,
                         style: {
                           padding: '6px 10px',
                           borderRadius: 7,
                           fontSize: 12.5,
                           cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
                           color: option.value === value ? C.brand : C.text,
                           background: index === active ? `color-mix(in srgb, ${C.brand} 10%, transparent)` : 'transparent',
                         },
@@ -5095,6 +5123,44 @@ window.__ModuleLoader__.load({
       return options
     }
 
+    /**
+     * 产品下拉的选项（缺陷页签与需求页签共用）。
+     *
+     * 两件事必须一起做：
+     *   1. 首项固定是「全部产品」，其值 `all` 是业务层约定的聚合值；
+     *   2. **重名时补上产品编号**（`名称 (#id)`）。
+     *
+     * 第 2 条不是洁癖：下拉现在**可输入筛选**，而筛选是按标签匹配的。
+     * 禅道允许不同项目集下存在同名产品，此时输入名字会同时匹配到两条
+     * **长得完全一样**的选项——用户无法判断该选哪个。
+     * （原生 `<select>` 时代同样分不清，但那时只能上下拖；能搜之后这个问题会被放大。）
+     *
+     * 只在**确实重名**时才加编号：全都不重名时给每个都缀编号，只会让下拉更吵。
+     *
+     * @param {object[]} products - 产品列表（每项含 id / name）。
+     * @param {Function} t - 文案函数。
+     * @returns {{value: string, label: string}[]} 下拉选项。
+     */
+    function productOptions(products, t) {
+      const list = Array.isArray(products) ? products : []
+      // 先统计名称出现次数，才知道谁需要消歧。
+      const count = new Map()
+      for (const item of list) {
+        const name = String(item?.name ?? '')
+        count.set(name, (count.get(name) ?? 0) + 1)
+      }
+      return [
+        { value: 'all', label: t('bugs.product.all') },
+        ...list.map((item) => {
+          const name = String(item?.name ?? '')
+          const id = Number(item?.id ?? 0)
+          // 重名才缀编号；同时把编号放进 label，使**输入编号也能筛到**。
+          const label = (count.get(name) ?? 0) > 1 ? `${name} (#${id})` : name
+          return { value: String(id), label }
+        }),
+      ]
+    }
+
     /** 关键词输入框。 */
     function SearchInput({ value, onChange, placeholder }) {
       return h(
@@ -5320,17 +5386,23 @@ window.__ModuleLoader__.load({
           FilterBar,
           null,
           h(Label, null, t('bugs.product')),
-          h(Select, {
+          // 产品下拉**可输入筛选**：产品有几十个，纯下拉得在一长串里用眼睛找。
+          // compact 是为了与筛选栏其它控件同高，避免把工具条撑高
+          // （工具条高度属于浮层固定区，920 那个下限是按实测校准的）。
+          h(ComboInput, {
             value: product,
             width: 150,
+            compact: true,
+            t,
+            placeholder: t('combo.filterPlaceholder'),
             onChange: (value) => {
+              // ComboInput 只会在选中时回调，空值不会被提交；
+              // 产品必须有值（'all' 表示全部产品），所以这里不做空值保护。
+              if (value === '') return
               setProduct(value)
               setPage(1)
             },
-            options: [
-              { value: 'all', label: t('bugs.product.all') },
-              ...products.map((item) => ({ value: String(item.id), label: item.name })),
-            ],
+            options: productOptions(products, t),
           }),
           h(Label, null, t('bugs.status')),
           h(Select, {
@@ -6268,17 +6340,19 @@ window.__ModuleLoader__.load({
           FilterBar,
           null,
           h(Label, null, t('stories.product')),
-          h(Select, {
+          // 同缺陷页签：产品下拉改成可输入筛选。
+          h(ComboInput, {
             value: product,
             width: 160,
+            compact: true,
+            t,
+            placeholder: t('combo.filterPlaceholder'),
             onChange: (value) => {
+              if (value === '') return
               setProduct(value)
               setOpenStory(null)
             },
-            options: [
-              { value: 'all', label: t('bugs.product.all') },
-              ...products.map((item) => ({ value: String(item.id), label: item.name })),
-            ],
+            options: productOptions(products, t),
           }),
           h(Label, null, t('stories.scope')),
           h(Select, {

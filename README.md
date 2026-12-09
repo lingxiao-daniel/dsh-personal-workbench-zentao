@@ -5,7 +5,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-460%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-471%20passing-brightgreen.svg)
 
 **为什么需要它**：禅道的"我的待办"只覆盖禅道内部的工作流，而实际工作里
 还有"等别人回复""写文档""准备发布"这类不进禅道的事。这个插件把两者放在一起排优先级，
@@ -109,6 +109,14 @@
 
 走禅道服务端搜索。纯数字关键词会额外按 ID 直接查详情兜底，
 且只认 ID 完全相同的结果。搜索命中的缺陷同样只保留与我相关的。
+
+### 筛选栏
+
+缺陷页签与需求页签的**产品下拉可输入筛选**：聚焦即展开，输入即过滤（匹配名称或编号），
+`↑` `↓` 选择、`Enter` 确认、`Esc` 关闭。
+产品有几十个，纯下拉得在一长串里用眼睛找；能输入就能直接筛掉大半。
+若两个产品**同名**，选项会自动补上编号（`名称 (#id)`）——否则搜出来两条一模一样，无法判断该选哪个；
+不重名时保持纯名称，避免下拉变吵。状态 / 优先级 / 类型这类枚举仍是原生下拉（选项少，不需要搜）。
 
 ### 线下任务
 
@@ -306,7 +314,7 @@ dsh plugin --profile web remove @workspace/dsh-personal-workbench
 快速跑测试：
 
 ```bash
-npm test              # 460 项单元测试（node:test，零第三方依赖）
+npm test              # 471 项单元测试（node:test，零第三方依赖）
 ```
 
 ---

@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-444%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-460%20passing-brightgreen.svg)
 
 **Why it exists**: Zentao's "my todo" only covers work that lives inside Zentao.
 Real work also includes things that never enter it — waiting on someone's reply,
@@ -105,10 +105,15 @@ Updates arrive by **subscription**, not polling. Items with no linked session ge
 
 ### Due-date heatmap
 
-The next 4 weeks; intensity = number of items due that day; click a day to filter.
+4 weeks at a time; intensity = number of items due that day; click a day to filter.
 The grid starts on **Monday** and spans 28 days (so it often crosses months),
 with month labels shown on the week where the month changes.
-Overdue items are counted separately and called out.
+
+**Page back and forth**: `◀` / `▶` move a full page (4 weeks) at a time, and the
+"This week" button returns to the current 4 weeks. The header shows the visible
+range (e.g. `12/7 – 1/3`) and, once you move away, how many weeks from this week.
+Paging is capped at ±2 years; the buttons disable at the limit. Overdue items are
+counted by whether they fall inside the visible window, so paging back shows history.
 
 ### Global search (`Ctrl+K`)
 
@@ -323,7 +328,7 @@ Want to contribute, or modify it yourself? Read these two documents first:
 Run the tests:
 
 ```bash
-npm test              # 444 unit tests (node:test, zero third-party dependencies)
+npm test              # 460 unit tests (node:test, zero third-party dependencies)
 ```
 
 ---

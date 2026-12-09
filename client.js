@@ -247,14 +247,20 @@ window.__ModuleLoader__.load({
       'chart.show': '图示',
       'chart.hide': '收起图示',
       'chart.gantt': '甘特图（按截止日）',
-      'chart.heatmap': '到期热力图（未来 4 周）',
+      'chart.heatmap': '到期热力图（4 周）',
       'chart.empty': '暂无带截止日的未完成工作项',
       'chart.less': '少',
       'chart.more': '多',
       'chart.status': '状态分布',
       'chart.filterDay': '点击只看当天到期',
       'chart.dayFilter': '只看 {date} 到期',
-      'chart.overdueHidden': '逾期 {n} 项未显示',
+      'chart.overdueHidden': '逾期 {n} 项不在此范围',
+      // 热力图翻页（一次 4 周）。
+      'chart.prevWeeks': '往前 4 周',
+      'chart.nextWeeks': '往后 4 周',
+      'chart.thisWeek': '本周',
+      'chart.weeksAway': '距本周 {n} 周',
+      'chart.rangeLimit': '已到翻页上限',
       'page.prev': '上一页',
       'page.next': '下一页',
       'page.info': '第 {page} / {total} 页',
@@ -638,7 +644,13 @@ window.__ModuleLoader__.load({
       'chart.status': 'Status distribution',
       'chart.filterDay': 'Click to filter by this day',
       'chart.dayFilter': 'Only {date}',
-      'chart.overdueHidden': '{n} overdue not shown',
+      'chart.overdueHidden': '{n} overdue outside this range',
+      // Heatmap paging (4 weeks per step).
+      'chart.prevWeeks': 'Back 4 weeks',
+      'chart.nextWeeks': 'Forward 4 weeks',
+      'chart.thisWeek': 'This week',
+      'chart.weeksAway': '{n} weeks from this week',
+      'chart.rangeLimit': 'Paging limit reached',
       'page.prev': 'Prev',
       'page.next': 'Next',
       'page.info': 'Page {page} / {total}',
@@ -846,6 +858,9 @@ window.__ModuleLoader__.load({
 .zt-heat:hover{transform:scale(1.18);z-index:2}
 .zt-heat[data-today="1"]{box-shadow:0 0 0 1px color-mix(in srgb,var(--dsw-alias-brand-primary,#3b82f6) 55%,transparent)}
 .zt-heat[data-sel="1"]{box-shadow:0 0 0 2px var(--dsw-alias-brand-primary,#3b82f6);z-index:1}
+/* 热力图翻页按钮：仅在可点击时给悬停反馈，禁用态不该"看起来能点" */
+.zt-navbtn:not(:disabled):hover{border-color:var(--dsw-alias-brand-primary,#3b82f6)!important;color:var(--dsw-alias-brand-primary,#3b82f6)!important;background:color-mix(in srgb,var(--dsw-alias-brand-primary,#3b82f6) 8%,transparent)!important}
+.zt-navbtn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#3b82f6);outline-offset:1px}
 .zt-seg{transition:filter .1s ease}
 .zt-seg:hover{filter:brightness(1.12)}
 /* KPI 卡片：网页看板式数字卡 */
@@ -7483,22 +7498,29 @@ window.__ModuleLoader__.load({
       return 'todo'
     }
 
-    /** 到期负载热力图：未来 4 周，每格一天，颜色深浅 = 当天到期任务数；点击某天回调 onPickDay。 */
+    /** 到期负载热力图：每格一天，颜色深浅 = 当天到期任务数；点击某天回调 onPickDay。
+     *
+     * 可**按周前后翻页**：`offset` 以「周」为单位相对"本周一"偏移。
+     * 原来只能看固定的未来 4 周，于是"上周哪些排期"和"下个月哪些排期"都无从查看——
+     * 而热力图的价值恰恰在于横向比较时间分布，不能翻页等于只能看见很小一段排期。
+     *
+     * 翻页**不改动任何数据**：只移动 4 周窗口，格子里的条目仍来自同一份 `items`。
+     */
     function HeatmapChart({ items, t, selectedDay, onPickDay }) {
       const todayStr = today()
-      const todayMs = dayMs(todayStr) || Date.now()
-      const dow = new Date(todayMs).getDay()
-      const mondayOffset = (dow + 6) % 7
-      const startMs = todayMs - mondayOffset * 86400000
-      const pad2 = (n) => String(n).padStart(2, '0')
+      /**
+       * 翻页上限 ±2 年。
+       *
+       * 不设上限的话，按住按钮就能翻到几十年后，格子全空、用户还得手动翻回来。
+       * 上限只限制**按钮**，不影响"选中某天"的筛选能力。
+       */
+      const MAX_WEEKS = 104
+      const [offset, setOffset] = useState(0)
+      const shift = (delta) => setOffset((cur) => clampWeekOffset(cur, delta, MAX_WEEKS))
       const open = items.filter((item) => isOpenItem(item) && item.due)
-      const days = Array.from({ length: 28 }, (_, index) => {
-        const ms = startMs + index * 86400000
-        const date = new Date(ms)
-        const iso = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
-        const hits = open.filter((item) => item.due === iso)
-        return { iso, hits }
-      })
+      // 窗口计算走 heatmapWindow（纯函数，测试直接执行同一份实现）。
+      const isos = heatmapWindow(todayStr, offset)
+      const days = isos.map((iso) => ({ iso, hits: open.filter((item) => item.due === iso) }))
       const maxCount = Math.max(1, ...days.map((day) => day.hits.length))
       /**
        * 按周切分，并给每周算一个月份标签。
@@ -7513,8 +7535,24 @@ window.__ModuleLoader__.load({
         const prevMonth = week === 0 ? '' : (days[(week - 1) * 7]?.iso.slice(5, 7) ?? '')
         return { days: row, label: month !== prevMonth ? `${Number(month)}月` : '' }
       })
-      // 逾期任务落在过去，不在未来 4 周网格里 —— 单独提示，避免用户以为漏了。
-      const overdueCount = open.filter((item) => item.due < todayStr).length
+      /**
+       * 逾期提示必须**跟着窗口走**。
+       *
+       * 原来固定写"逾期 N 项未显示"（因为窗口永远是未来 4 周，逾期必然在窗口外）。
+       * 现在能往前翻页，逾期条目**可能就在当前窗口里**——
+       * 那时再报"未显示"就是错的。所以只统计"不在当前窗口里"的逾期条目。
+       */
+      const windowIsos = new Set(days.map((day) => day.iso))
+      const hiddenOverdueCount = open.filter((item) => item.due < todayStr && !windowIsos.has(item.due)).length
+      /**
+       * 当前窗口的范围标签（M/D – M/D）。
+       *
+       * 翻页后如果只写"4 周"，用户无从判断现在看的是哪一段——
+       * 而热力图的用途正是横向比较时间分布，位置感是刚需。
+       */
+      const shortDate = (iso) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`
+      const rangeLabel = `${shortDate(days[0].iso)} – ${shortDate(days[27].iso)}`
+      const atLimit = offset <= -MAX_WEEKS || offset >= MAX_WEEKS
       const cellColor = (count) => {
         if (count === 0) return `color-mix(in srgb, ${PALETTE.sky} 8%, ${C.layer2})`
         const ratio = count / maxCount
@@ -7525,6 +7563,113 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+        /**
+         * 标题行 = 标题 + 翻页控件。
+         *
+         * ⚠️ **刻意放在这一行，不另起一行。**
+         * 浮层高度下限 920 是拿"固定区实测 679px"校准出来的，
+         * 而固定区里图示区占 379px。**另加一行会让固定区变高**，
+         * 920 就不再够用（历史上正因为把固定区估小，连续踩坑三次）。
+         *
+         * 把翻页控件并进原有标题行，已按同款结构做**对照测量**（headless Edge，
+         * 复刻卡片 CSS 数值、逐条对齐源码）：
+         *
+         *   | | 行高 | 卡片总高 |
+         *   |---|---|---|
+         *   | 改前（标题独立一行） | 18.00px | 289.00px |
+         *   | 改后（导航并入该行） | 20.50px | **287.50px** |
+         *
+         *   **Δ = −1.50px（略变矮，而非变高）**。
+         * 原因：原来「标题 + gap 12」比现在「导航行 + gap 8」更高一点。
+         * 所以固定区不会变大，920 这个已校准的下限**无需调整**。
+         *
+         * ⚠️ 测量范围要说清楚：量的是**该卡片的盒模型**（复刻同款 CSS 数值），
+         * 不是整块面板的真实 DOM（本环境没有 react-dom，无法挂载组件树）。
+         * 对"这一行有没有变高"这个问题它是充分的；若日后要重测**整块固定区**，
+         * 仍应按 DESIGN-NOTES 的方法量完整面板。
+         */
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: C.dim, minWidth: 0 } },
+          /**
+           * 标题可**收缩省略**，但绝不换行。
+           *
+           * 这张卡片 minWidth 只有 320，而「标题 + 三个按钮 + 范围 + 距本周 N 周」
+           * 在翻页状态下约需 356px——窄的时候必然放不下。
+           * 两条都不能选：`flexWrap` 换行会**加高固定区**（920 那个已校准的下限就悬了）；
+           * 放任溢出会把卡片撑宽 / 触发横向滚动。
+           * 所以让标题做唯一可收缩项 + ellipsis：高度恒为一行，宽度永不溢出。
+           */
+          h(
+            'span',
+            {
+              style: {
+                fontSize: 12,
+                fontWeight: 600,
+                color: C.text,
+                marginRight: 2,
+                minWidth: 0,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              },
+            },
+            t('chart.heatmap'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'zt-navbtn',
+              onClick: () => shift(-4),
+              // 到上限就禁用，避免"按了没反应"却不知道为什么。
+              disabled: offset <= -MAX_WEEKS,
+              title: t('chart.prevWeeks'),
+              'aria-label': t('chart.prevWeeks'),
+              style: navBtnStyle(offset <= -MAX_WEEKS),
+            },
+            '◀',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'zt-navbtn',
+              // 已在窗口原点时禁用：按钮点下去毫无变化，不如明确置灰。
+              onClick: () => setOffset(0),
+              disabled: offset === 0,
+              title: t('chart.thisWeek'),
+              style: { ...navBtnStyle(offset === 0), padding: '1px 7px' },
+            },
+            t('chart.thisWeek'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'zt-navbtn',
+              onClick: () => shift(4),
+              disabled: offset >= MAX_WEEKS,
+              title: t('chart.nextWeeks'),
+              'aria-label': t('chart.nextWeeks'),
+              style: navBtnStyle(offset >= MAX_WEEKS),
+            },
+            '▶',
+          ),
+          h(
+            'span',
+            { style: { marginLeft: 'auto', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', fontSize: 11, flexShrink: 0 } },
+            rangeLabel,
+          ),
+          // 翻到别处时明确标出"离本周多远"，到上限则提示翻不动了。
+          offset !== 0
+            ? h(
+                'span',
+                { style: { color: atLimit ? C.warn : C.dim, whiteSpace: 'nowrap', fontSize: 10.5, flexShrink: 0 } },
+                atLimit ? t('chart.rangeLimit') : fill(t('chart.weeksAway'), { n: Math.abs(offset) }),
+              )
+            : null,
+        ),
         // 星期标题行（周一~周日）；左侧留出月份标签的宽度。
         h(
           'div',
@@ -7617,11 +7762,80 @@ window.__ModuleLoader__.load({
           h('span', null, t('chart.less')),
           [0, 1, 2, 3].map((n) => h('span', { key: n, style: { width: 10, height: 10, borderRadius: 2, background: cellColor(n), display: 'inline-block' } })),
           h('span', null, t('chart.more')),
-          overdueCount > 0
-            ? h('span', { style: { marginLeft: 'auto', color: C.danger, whiteSpace: 'nowrap', fontSize: 10 } }, fill(t('chart.overdueHidden'), { n: overdueCount }))
-            : null,
-        ),
+          hiddenOverdueCount > 0
+            ? h('span', { style: { marginLeft: 'auto', color: C.danger, whiteSpace: 'nowrap', fontSize: 10 } }, fill(t('chart.overdueHidden'), { n: hiddenOverdueCount }))
+            : null,        ),
       )
+    }
+
+    /**
+     * 热力图翻页按钮的样式。
+     *
+     * 单独抽出来是因为三个按钮要**完全一致**（含禁用态），
+     * 复制三份迟早漂移成"其中一个禁用时颜色不一样"。
+     * 禁用态用 `disabled` 属性 + 透明度双重表达：只有颜色变化时，
+     * 色觉障碍用户可能分辨不出"能不能点"。
+     *
+     * ⚠️ **刻意放在 HeatmapChart 之后**：`grouped-view.test.mjs` 会切
+     * `statusBucket` 到「到期负载热力图」注释之间的源码去执行（用桩环境）。
+     * 这个函数引用 `C`，放进去会让那段切片带上一个桩里没有的标识符——
+     * 当时就是因此让 8 个分组测试集体报"未找到结束标记"。
+     * 凡是引用 `C`/`PALETTE` 的辅助函数，都别放进那个切片区间。
+     */
+    function navBtnStyle(disabled) {
+      return {
+        font: 'inherit',
+        fontSize: 11,
+        lineHeight: 1.5,
+        padding: '1px 6px',
+        borderRadius: 6,
+        border: `1px solid ${C.line}`,
+        background: C.layer2,
+        color: C.sub,
+        cursor: disabled ? 'default' : 'pointer',
+        opacity: disabled ? 0.4 : 1,
+        // 不参与收缩：窄卡片里被压扁的是按钮文字（"本周"变"本"），会看不懂。
+        // 让标题去做那个唯一可收缩项。
+        flexShrink: 0,
+      }
+    }
+
+    /**
+     * 热力图翻页：把偏移夹在 ±maxWeeks 之间。
+     *
+     * 抽成纯函数是为了能被测试**直接执行**（而不是让测试再抄一份逻辑 ——
+     * 抄一份就只是测了抄写，真实现改了测试照样绿）。
+     */
+    function clampWeekOffset(current, delta, maxWeeks) {
+      const cur = Number(current) || 0
+      const next = cur + (Number(delta) || 0)
+      return Math.min(maxWeeks, Math.max(-maxWeeks, next))
+    }
+
+    /**
+     * 算出热力图要显示的 N×7 天窗口（返回连续 ISO 日期数组）。
+     *
+     * 锚点是**本周一**：`offsetWeeks=0` 时窗口是本周一到周日，
+     * 往前/往后各按整周平移，因此"回到本周"永远是同一段日期，
+     * 不会因为今天是周几而漂移。
+     *
+     * @param {string} todayIso - 今天（YYYY-MM-DD）。
+     * @param {number} offsetWeeks - 相对本周的周偏移。
+     * @param {number} [weeks] - 显示几周，默认 4。
+     * @returns {string[]} 长度 weeks*7 的 ISO 日期数组。
+     */
+    function heatmapWindow(todayIso, offsetWeeks, weeks = 4) {
+      const base = dayMs(todayIso)
+      if (!base) return []
+      const dow = new Date(base).getDay()
+      const mondayOffset = (dow + 6) % 7
+      const thisMonday = base - mondayOffset * 86400000
+      const start = thisMonday + (Number(offsetWeeks) || 0) * 7 * 86400000
+      return Array.from({ length: weeks * 7 }, (_, index) => {
+        const date = new Date(start + index * 86400000)
+        const pad = (n) => String(n).padStart(2, '0')
+        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+      })
     }
 
     /** 状态分布：一条横向堆叠条 + 百分比图例。 */
@@ -8288,7 +8502,8 @@ window.__ModuleLoader__.load({
                     gap: 12,
                   },
                 },
-                h('span', { style: { fontSize: 12, fontWeight: 600, color: C.text } }, t('chart.heatmap')),
+                // 标题已并入 HeatmapChart 的表头行（那里同时放翻页控件），
+                // 这里不再单独渲染，否则会出现两个"到期热力图"。
                 h(HeatmapChart, { items, t, selectedDay, onPickDay: setSelectedDay }),
               ),
               h(

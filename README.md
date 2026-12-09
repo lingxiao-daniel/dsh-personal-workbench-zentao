@@ -5,7 +5,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-444%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-460%20passing-brightgreen.svg)
 
 **为什么需要它**：禅道的"我的待办"只覆盖禅道内部的工作流，而实际工作里
 还有"等别人回复""写文档""准备发布"这类不进禅道的事。这个插件把两者放在一起排优先级，
@@ -97,9 +97,13 @@
 
 ### 到期热力图
 
-未来 4 周，颜色深浅 = 当天到期条目数，点击某天筛选。
+一次显示 4 周，颜色深浅 = 当天到期条目数，点击某天筛选。
 从**本周一**起算 28 天（因此常跨月），左侧按周显示月份标签。
-逾期条目单独统计并提示。
+
+**可前后翻页**：`◀` / `▶` 按整页（4 周）往前、往后看，中间的「本周」按钮随时回到当前 4 周。
+表头右上角显示当前窗口的日期范围（如 `12/7 – 1/3`），翻到别处时会标注「距本周 N 周」。
+翻页范围前后各限 2 年，到头后按钮置灰并提示。
+逾期条目按「是否在当前窗口内」统计——往前翻能直接看到历史排期。
 
 ### 全局搜索（`Ctrl+K`）
 
@@ -302,7 +306,7 @@ dsh plugin --profile web remove @workspace/dsh-personal-workbench
 快速跑测试：
 
 ```bash
-npm test              # 444 项单元测试（node:test，零第三方依赖）
+npm test              # 460 项单元测试（node:test，零第三方依赖）
 ```
 
 ---

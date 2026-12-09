@@ -94,7 +94,7 @@ dsh plugin --profile web add ./workspace-dsh-personal-workbench-<新版本>.tgz
 ```bash
 cd <插件仓库>
 
-npm test              # 444 项单测必须全绿
+npm test              # 460 项单测必须全绿
 npm run pack:check    # 形状自检：凭据 / 文件清单 / 路径 / 任务 ID 形态
 npm run pack:audit    # 内容反查：拿本机真实数据搜包（只有作者机器上有数据）
 pnpm pack             # 产出 workspace-dsh-personal-workbench-<version>.tgz

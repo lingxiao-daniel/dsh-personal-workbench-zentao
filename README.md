@@ -175,7 +175,7 @@
 dsh plugin --profile web add link:/path/to/this/repo
 
 # 方式二：从打包好的 tgz
-dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.0.tgz
+dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.1.tgz
 
 # 确认插件层已生效
 dsh --profile web --dump-config

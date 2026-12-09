@@ -1,6 +1,6 @@
 {
   "name": "@workspace/dsh-personal-workbench",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Personal Workbench for DeepSeek Harness: one overview of the Zentao stories, bugs and tasks assigned to you plus local offline tasks, with a configurable risk engine, offline task management and risk alerts.",
   "type": "module",
   "license": "MIT",

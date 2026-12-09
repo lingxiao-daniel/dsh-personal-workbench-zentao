@@ -188,7 +188,7 @@ sent to Zentao**.
 dsh plugin --profile web add link:/path/to/this/repo
 
 # Option 2: install from a packed tgz
-dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.0.tgz
+dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.1.tgz
 
 # Confirm the plugin layer is active
 dsh --profile web --dump-config

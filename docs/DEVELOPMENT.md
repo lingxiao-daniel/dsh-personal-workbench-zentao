@@ -18,7 +18,7 @@
 ## 开发命令
 
 ```bash
-npm test              # 471 项单元测试（node:test，零第三方依赖）
+npm test              # 507 项单元测试（node:test，零第三方依赖）
 npm run pack:check    # 打包自检：凭据 / 文件清单 / 路径 / 任务 ID 形态 / 包内相对链接
 npm run pack:audit    # 内容反查：拿本机真实数据搜包与整个工作副本
 pnpm pack             # 产出 tgz

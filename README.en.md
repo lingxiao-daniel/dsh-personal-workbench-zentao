@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-471%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-507%20passing-brightgreen.svg)
 
 **Why it exists**: Zentao's "my todo" only covers work that lives inside Zentao.
 Real work also includes things that never enter it — waiting on someone's reply,
@@ -131,6 +131,35 @@ Uses Zentao's server-side search. Purely numeric queries additionally fall back 
 fetching by ID directly, and only exact ID matches are accepted.
 Bugs returned by search are scoped to you under the same rule as the Bugs tab.
 
+### Creating Zentao objects
+
+The **Bugs / Tasks / Stories** tabs each have a **New** button in their top-right corner, so you can
+file a bug or create a story without leaving the panel.
+
+The bug form follows the **field order of Zentao's own "File bug" page**, reconstructed from a real
+filing session recording:
+
+**product → branch → module → project → execution → opened build →
+bug type → severity → priority → assigned to → bug title → steps**
+(minor fields are collapsed behind "More": deadline, estimate / consumed hours, expected delivery)
+
+- All five cascading dropdowns are **type-to-filter**
+- **The branch decides which modules and builds are offered**: on the same product the module sets
+  differ per branch (measured: 181 on trunk, 19 on V1.0.0, 72 on V1.0.3), and module paths carry
+  the branch prefix
+- **Module is required** (one of Zentao's nine required fields); `/` means "no specific module"
+  and is a valid choice
+- **Project / execution / opened build are optional**
+- Changing the product or branch clears whatever that selection decided, since those values would
+  otherwise pin the bug to the wrong place
+
+> ⚠️ The form has **no** "plan" field: it comes back empty from the filing-page data and the v2
+> endpoint returns `Not allowed`. It is optional on Zentao's side, so a bug can still be filed.
+
+> It also **will not invent** an opened build. An earlier version always submitted `trunk`,
+> while this product's real build names look like `Ultra-Flow V1.0.2.1版本第四轮测试` —
+> a wrong value is worse than an empty one.
+
 ### Offline tasks
 
 Create / edit / change status / delete / filter; owner defaults to the current account;
@@ -208,7 +237,7 @@ sent to Zentao**.
 dsh plugin --profile web add link:/path/to/this/repo
 
 # Option 2: install from a packed tgz
-dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.1.tgz
+dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.2.tgz
 
 # Confirm the plugin layer is active
 dsh --profile web --dump-config
@@ -338,7 +367,7 @@ Want to contribute, or modify it yourself? Read these two documents first:
 Run the tests:
 
 ```bash
-npm test              # 471 unit tests (node:test, zero third-party dependencies)
+npm test              # 507 unit tests (node:test, zero third-party dependencies)
 ```
 
 ---

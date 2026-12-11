@@ -1347,7 +1347,8 @@ test('create：失效聚合缓存', async (t) => {
     },
   })
 
-  await client.create('bug', { productID: 14, title: '新缺陷' })
+  // module 是禅道必填项（不传会报「所属模块不能为空」），夹具要带上。
+  await client.create('bug', { productID: 14, title: '新缺陷', module: 0 })
   assert.deepEqual(deleted, ['mineCache'], '新建要失效缓存')
 })
 

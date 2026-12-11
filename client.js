@@ -98,6 +98,10 @@ window.__ModuleLoader__.load({
       'field.name': '名称',
       'field.comment': '备注',
       'field.steps': '重现步骤',
+      // 新建缺陷表单：标题在禅道叫「Bug 标题」，与需求的「标题」区分开。
+      'field.bugTitle': 'Bug 标题',
+      'field.estimateHours': '预计工时',
+      'field.consumedHours': '实际工时',
       'field.closedReason': '关闭原因',
       'field.reviewer': '评审人',
       'field.resolvedBuild': '解决版本',
@@ -148,14 +152,15 @@ window.__ModuleLoader__.load({
       'sort.deadline': '截止日',
       'sort.progress': '进度',
       'sort.estimate': '预估工时',
-      'severity.1': '1 致命',
-      'severity.2': '2 严重',
-      'severity.3': '3 一般',
-      'severity.4': '4 提示',
-      'pri.1': 'P1 紧急',
-      'pri.2': 'P2 高',
-      'pri.3': 'P3 中',
-      'pri.4': 'P4 低',
+      // 严重程度：禅道实际取值是 2-5（不是 1-4），照抄它自己的 severityPicker.items。
+      'severity.2': '严重',
+      'severity.3': '较大',
+      'severity.4': '一般',
+      'severity.5': '较小',
+      // 优先级：禅道就是 P0/P1/P2（取值 1-3），不要译成形容词。
+      'pri.1': 'P0',
+      'pri.2': 'P1',
+      'pri.3': 'P2',
       'tab.bugs': '禅道缺陷',
       'tab.mine': '禅道待办',
       'tab.tasks': '禅道任务',
@@ -285,6 +290,14 @@ window.__ModuleLoader__.load({
       // 可输入筛选的下拉（产品等）：提示语与"无匹配"文案。
       'combo.filterPlaceholder': '输入筛选…',
       'combo.noMatch': '无匹配',
+      'combo.loading': '加载中…',
+      'combo.pickProductFirst': '先选「所属产品」',
+      'combo.pickExecutionFirst': '先选「所属执行」',
+      'combo.noneForProduct': '该产品下没有选项',
+      'combo.noneForProject': '该项目下没有执行',
+      'field.more': '更多',
+      'field.branch': '分支',
+      'field.module': '所属模块',
       'bugs.status': '状态',
       'bugs.status.unclosed': '未关闭',
       'bugs.status.all': '全部',
@@ -491,6 +504,10 @@ window.__ModuleLoader__.load({
       'field.name': 'Name',
       'field.comment': 'Comment',
       'field.steps': 'Steps',
+      // New-bug form: ZenTao calls this field "Bug title", separate from a story's title.
+      'field.bugTitle': 'Bug title',
+      'field.estimateHours': 'Estimate',
+      'field.consumedHours': 'Consumed',
       'field.closedReason': 'Close reason',
       'field.reviewer': 'Reviewer',
       'field.resolvedBuild': 'Resolved build',
@@ -541,14 +558,15 @@ window.__ModuleLoader__.load({
       'sort.deadline': 'Due date',
       'sort.progress': 'Progress',
       'sort.estimate': 'Estimate',
-      'severity.1': '1 Fatal',
-      'severity.2': '2 Major',
-      'severity.3': '3 Normal',
-      'severity.4': '4 Minor',
-      'pri.1': 'P1 Urgent',
-      'pri.2': 'P2 High',
-      'pri.3': 'P3 Medium',
-      'pri.4': 'P4 Low',
+      // Severity: ZenTao actually uses codes 2-5 (not 1-4), matching its own severityPicker.items.
+      'severity.2': 'Severe',
+      'severity.3': 'Major',
+      'severity.4': 'Normal',
+      'severity.5': 'Minor',
+      // Priority: ZenTao labels these P0/P1/P2 (codes 1-3); keep the codes, do not translate them.
+      'pri.1': 'P0',
+      'pri.2': 'P1',
+      'pri.3': 'P2',
       'tab.bugs': 'ZenTao bugs',
       'tab.mine': 'ZenTao work',
       'tab.tasks': 'ZenTao tasks',
@@ -678,6 +696,14 @@ window.__ModuleLoader__.load({
       // Type-to-filter dropdown (products etc.): placeholder and "no match" text.
       'combo.filterPlaceholder': 'Type to filter…',
       'combo.noMatch': 'No match',
+      'combo.loading': 'Loading…',
+      'combo.pickProductFirst': 'Select a product first',
+      'combo.pickExecutionFirst': 'Select an execution first',
+      'combo.noneForProduct': 'No options for this product',
+      'combo.noneForProject': 'No executions in this project',
+      'field.more': 'More',
+      'field.branch': 'Branch',
+      'field.module': 'Module',
       'bugs.status': 'Status',
       'bugs.status.unclosed': 'Open',
       'bugs.status.all': 'All',
@@ -2995,7 +3021,7 @@ window.__ModuleLoader__.load({
      *   ③ 内容变了但长度没变时，界面会静默过期。
      * 现在改成 Context：写入方是 `ZentaoPanel`（正常 setState），消费方用 `useWorkbenchData()`。
      */
-    const WorkbenchDataContext = createContext({ users: [], products: [], executions: [] })
+    const WorkbenchDataContext = createContext({ users: [], products: [], executions: [], projects: [] })
 
     /** 读取面板级共享数据（任何组件内可用，无需逐层传 props）。 */
     function useWorkbenchData() {
@@ -3004,10 +3030,12 @@ window.__ModuleLoader__.load({
 
     const toOptions = (pairs) => pairs.map((pair) => ({ value: pair[0], label: pair[1] }))
 
+    // 严重程度 / 优先级：取值域来自禅道自己的 picker 定义，不是凭印象排的。
+    // 实测该实例 severity 只有 2/3/4/5，pri 只有 1/2/3——写 1-4 会漏掉「较小」并错挂「致命」。
     const severityOptions = (t) =>
-      toOptions([['1', t('severity.1')], ['2', t('severity.2')], ['3', t('severity.3')], ['4', t('severity.4')]])
+      toOptions([['2', t('severity.2')], ['3', t('severity.3')], ['4', t('severity.4')], ['5', t('severity.5')]])
 
-    const priOptions = (t) => toOptions([['1', t('pri.1')], ['2', t('pri.2')], ['3', t('pri.3')], ['4', t('pri.4')]])
+    const priOptions = (t) => toOptions([['1', t('pri.1')], ['2', t('pri.2')], ['3', t('pri.3')]])
 
     const resolutionOptions = (t) =>
       toOptions([
@@ -3121,7 +3149,18 @@ window.__ModuleLoader__.load({
             label: t('act.resolve'),
             fields: [
               { key: 'resolution', kind: 'select', label: t('field.resolution'), options: resolutionOptions(t), required: true },
-              { key: 'resolvedBuild', kind: 'text', label: t('field.resolvedBuild') },
+              /**
+               * 解决版本：**可输入筛选的下拉**，不是纯文本框。
+               *
+               * 禅道的「解决版本」是一个 picker（录制里点开 `pick-_pick150`
+               * 从 `V1.0.3（Flow）/Flow-1.0.3-beta5` 这类里选），
+               * 而我们原来给的是 `kind: 'text'` —— 一个空白文本框，
+               * 用户既不知道填什么格式，也没法确认版本名是否拼对。
+               *
+               * 候选由 `ActionBar` 按该缺陷的产品异步拉取后注入 `options`
+               * （`actionsFor` 是纯函数，拿不到网络数据）。
+               */
+              { key: 'resolvedBuild', kind: 'combo', label: t('field.resolvedBuild'), options: [] },
               owner,
               comment,
             ],
@@ -3329,7 +3368,7 @@ window.__ModuleLoader__.load({
      *     （产品必须有值，清空会等于没选产品）。
      *   - `compact`：筛选栏里的控件要比表单里的矮一点，否则会把工具条撑高。
      */
-    function ComboInput({ value, options, onChange, placeholder, width, compact = false, t }) {
+    function ComboInput({ value, options, onChange, placeholder, width, compact = false, t, emptyHint }) {
       const [open, setOpen] = useState(false)
       const [query, setQuery] = useState('')
       const [active, setActive] = useState(0)
@@ -3433,11 +3472,12 @@ window.__ModuleLoader__.load({
                 },
               },
               filtered.length === 0
-                // 允许清空的下拉要给出明确的"清除"出口，否则用户筛没了就卡住。
+                // 没有候选时优先给调用方的具体提示（如"先选执行"），
+                // 否则一律说"无匹配"会让人以为是自己搜错了。
                 ? h(
                     'div',
                     { style: { padding: '8px 10px', fontSize: 12, color: C.dim } },
-                    t?.('combo.noMatch') ?? '无匹配',
+                    list.length === 0 && emptyHint ? emptyHint : t?.('combo.noMatch') ?? '无匹配',
                   )
                 : filtered.map((option, index) =>
                     h(
@@ -3474,7 +3514,21 @@ window.__ModuleLoader__.load({
     function FormField({ field, value, onChange, t }) {
       const ownerOptions = useOwnerOptions(t, field.kind === 'owner')
       const options = field.kind === 'owner' ? ownerOptions : field.options
-      const list = field.required ? options : [{ value: '', label: t('filter.any') }].concat(options ?? [])
+      /**
+       * `combo` 是"可输入筛选的下拉"（产品这类选项多、又必须选一个的字段）。
+       *
+       * 两个差异要单独处理，否则会踩坑：
+       *   1. **不插"不限"空项**：产品必须有值，插一个空选项只会让用户误选后提交失败；
+       *   2. 走 ComboInput 而不是 Select，这样几十个产品可以直接打字筛。
+       *
+       * `narrow` 用来标记"下拉框本身就窄、不需要额外占宽"的字段。
+       */
+      const list =
+        field.kind === 'combo'
+          ? options ?? []
+          : field.required
+            ? options
+            : [{ value: '', label: t('filter.any') }].concat(options ?? [])
       return h(
         'div',
         {
@@ -3509,9 +3563,19 @@ window.__ModuleLoader__.load({
             })
           : field.kind === 'owner'
             ? h(ComboInput, { value: value ?? '', options: list, onChange, placeholder: field.label })
-            : field.kind === 'select'
-              ? h(Select, { value: value ?? '', onChange, options: list, width: 170 })
-              : h(TextInput, {
+            // 可输入筛选的下拉：产品这类选项多、又必须选一个的字段。
+            // 与 `owner` 的区别是它不解析人员、也不允许留空。
+            : field.kind === 'combo'
+              ? h(ComboInput, {
+                  value: value ?? '',
+                  options: list,
+                  onChange,
+                  placeholder: list.length === 0 && field.emptyHint ? field.emptyHint : t('combo.filterPlaceholder'),
+                  t,
+                })
+              : field.kind === 'select'
+                ? h(Select, { value: value ?? '', onChange, options: list, width: 170 })
+                : h(TextInput, {
                   value: value ?? '',
                   onChange,
                   type: field.kind === 'number' ? 'number' : field.kind === 'date' ? 'date' : 'text',
@@ -3526,8 +3590,47 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const [toSession, setToSession] = useState(false)
+      /**
+       * 「解决版本」的候选：按该缺陷所属产品拉取。
+       *
+       * 用 **branch 0（主干）** 的 builds：实测它返回的是该产品的**全量合集**
+       * （产品 63 有 41 个，含所有分支的版本，且每条名字自带分支前缀
+       * `V1.0.3（Flow）/Flow-1.0.3-beta5`），正好让用户在一个下拉里看到全部可选版本。
+       * 而具体分支（如 128）只回该分支的 6 个，反而漏掉兄弟分支的版本。
+       *
+       * 缺陷记录里没有 `branch` 字段（实测），所以也没法按分支精确过滤——
+       * 用合集是更稳的选择。
+       */
+      const [buildOptions, setBuildOptions] = useState([])
+      useEffect(() => {
+        if (open === null || open.id !== 'resolve' || kind !== 'bug') return undefined
+        const productID = Number(item?.product ?? 0)
+        if (!Number.isFinite(productID) || productID <= 0) return undefined
+        let alive = true
+        api(`/create-options?productID=${encodeURIComponent(productID)}&branchID=0`)
+          .then((body) => {
+            if (!alive) return
+            const list = Array.isArray(body?.builds) ? body.builds : []
+            setBuildOptions(list.map((b) => ({ value: String(b.id), label: b.name })))
+          })
+          .catch(() => { if (alive) setBuildOptions([]) })
+        return () => { alive = false }
+      }, [open, kind, item?.product])
 
       const actions = actionsFor(kind, item, t)
+      /**
+       * 把拉到的候选注入到 resolve 的 `resolvedBuild` 字段上。
+       *
+       * 为什么在这里拼而不是改 `actionsFor`：`actionsFor` 是纯函数，
+       * 没有网络上下文；把异步数据塞进去会破坏它的可测试性。
+       */
+      const fieldsOf = (action) => {
+        if (action === null) return []
+        if (action.id !== 'resolve' || buildOptions.length === 0) return action.fields
+        return action.fields.map((f) =>
+          f.key === 'resolvedBuild' ? { ...f, options: buildOptions } : f,
+        )
+      }
 
       const start = (action) => {
         const initial = {}
@@ -3543,7 +3646,7 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setError('')
         try {
-          const missing = (open?.fields ?? []).find((field) => field.required && !String(values[field.key] ?? '').trim())
+          const missing = fieldsOf(open).find((field) => field.required && !String(values[field.key] ?? '').trim())
           if (missing) throw new Error(fill(t('act.required'), { field: missing.label }))
           const payload = await api('/action', { method: 'POST', body: { kind, id: item.id, action: open.id, fields: values } })
           setOpen(null)
@@ -3601,7 +3704,7 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { style: { display: 'flex', flexDirection: 'column', gap: 9 } },
-                open.fields.map((field) =>
+                fieldsOf(open).map((field) =>
                   h(FormField, {
                     key: field.key,
                     field,
@@ -3982,17 +4085,263 @@ window.__ModuleLoader__.load({
       const [values, setValues] = useState({})
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
-      // 产品 / 迭代选项来自 Context（原先读模块级变量，见 WorkbenchDataContext 的说明）。
-      const { products, executions } = useWorkbenchData()
+      /**
+       * 「影响版本」的候选需要**按执行异步拉取**。
+       *
+       * 为什么不像别的字段那样从 Context 拿：
+       * 版本候选来自 `/executions/{id}/builds`，它依赖用户当前选中的执行，
+       * 不可能在 bootstrap 时一次性预取（174 个执行 × N 条版本）。
+       *
+       * 只在 kind=bug 且已选执行时才请求；未选执行时给空数组，
+       * 前端就显示"选执行后可选版本"——**不画一个装了错数据的下拉**。
+       */
+      /**
+       * 新建表单的级联候选：项目 / 执行 / 版本，全部由所选产品决定。
+       *
+       * 为什么合并成一个 state：三者在禅道那边是同一个响应，
+       * 分开存只会让"切换产品时漏清某一个"变成容易犯的错。
+       */
+      const [cascade, setCascade] = useState({ branches: [], projects: [], executions: [], builds: [], modules: [] })
+      const [cascadeLoading, setCascadeLoading] = useState(false)
+      /** 「更多」折叠区是否展开（次要字段默认收起）。 */
+      const [showMore, setShowMore] = useState(false)
+      // 产品 / 迭代 / 项目选项来自 Context（原先读模块级变量，见 WorkbenchDataContext 的说明）。
+      const { products, executions, projects } = useWorkbenchData()
 
+      /**
+       * 选了产品 → 拉该产品下的级联候选（项目 / 执行 / 版本）。
+       *
+       * 为什么在**产品**这一层拉，而不是原来那样在执行层拉版本：
+       * 这三个候选在禅道那边是同一个响应（`/bug-create-{productID}-0.json`），
+       * 而且我们做不了"产品 → 项目"的本地推导——
+       * 项目记录没有 product 字段，执行记录的 product 又恒为 0（多产品执行）。
+       * 只有禅道自己那个接口才知道"这个产品下有哪些项目"。
+       *
+       * 竞态保护：快速切产品时先发的请求可能后到，把旧产品的候选写进新选择。
+       * 用 `alive` 标记丢弃过期响应——这类"先发后到"是本项目修过的老毛病
+       * （见 ARCHITECTURE-REVIEW 的 P1-1）。
+       */
+      useEffect(() => {
+        if (!open || kind !== 'bug') return undefined
+        const productID = String(values.productID ?? '').trim()
+        if (productID === '') {
+          setCascade({ branches: [], projects: [], executions: [], builds: [], modules: [] })
+          return undefined
+        }
+        // 分支影响 模块 与 版本 两个候选集，一并送过去。
+        const branchID = String(values.branch ?? '0').trim() || '0'
+        let alive = true
+        setCascadeLoading(true)
+        api(`/create-options?productID=${encodeURIComponent(productID)}&branchID=${encodeURIComponent(branchID)}`)
+          .then((body) => {
+            if (!alive) return
+            setCascade({
+              branches: Array.isArray(body?.branches) ? body.branches : [],
+              projects: Array.isArray(body?.projects) ? body.projects : [],
+              executions: Array.isArray(body?.executions) ? body.executions : [],
+              builds: Array.isArray(body?.builds) ? body.builds : [],
+              modules: Array.isArray(body?.modules) ? body.modules : [],
+            })
+          })
+          .catch(() => {
+            if (alive) setCascade({ branches: [], projects: [], executions: [], builds: [], modules: [] })
+          })
+          .finally(() => {
+            if (alive) setCascadeLoading(false)
+          })
+        return () => {
+          alive = false
+        }
+      }, [open, kind, values.productID, values.branch])
+
+      /**
+       * 换产品时清掉已选的项目/执行/版本——它们属于上一个产品，留着就是错归属。
+       * 只在产品**真的变了**时清，否则用户刚选完就被重置。
+       */
+      const lastProduct = useRef(null)
+      useEffect(() => {
+        if (!open) return
+        const current = String(values.productID ?? '')
+        if (lastProduct.current === null) {
+          // 首次打开：记下初值，不清空
+          lastProduct.current = current
+          return
+        }
+        if (lastProduct.current === current) return
+        lastProduct.current = current
+        setValues((previous) => {
+          const next = { ...previous }
+          delete next.project
+          delete next.execution
+          delete next.openedBuild
+          delete next.module
+          // 分支也要重置：换产品后旧分支 ID 在别的产品里可能不存在。
+          next.branch = '0'
+          return next
+        })
+      }, [open, values.productID])
+
+      /**
+       * 换分支时清掉已选模块与版本——它们按分支取，留着就是错归属。
+       * 模块路径带分支前缀（`/V1.0.0（Flow）/工作台`），旧分支的模块在新分支里根本不成立。
+       */
+      const lastBranch = useRef(null)
+      useEffect(() => {
+        if (!open) return
+        const current = String(values.branch ?? '')
+        if (lastBranch.current === null) {
+          lastBranch.current = current
+          return
+        }
+        if (lastBranch.current === current) return
+        lastBranch.current = current
+        setValues((previous) => {
+          const next = { ...previous }
+          delete next.module
+          delete next.openedBuild
+          return next
+        })
+      }, [open, values.branch])
+
+      /**
+       * 新建表单字段。
+       *
+       * 字段顺序对齐**禅道「提 Bug」页的实际填写顺序**（依据一份真实提单录屏还原）：
+       *   所属产品 → 所属项目 → 所属执行 → 影响版本 → 严重程度 → 优先级 →
+       *   当前指派 → Bug 标题 → 重现步骤 → （次要字段收进「更多」）
+       *
+       * 早期版本把「Bug 标题」放第一位、项目放倒数第三位，与实际习惯相反：
+       * 填过禅道的人按顺序找，标题在最前面会让人以为不用选项目。
+       *
+       * 产品、项目、执行都用 `combo`（可输入筛选）——36 个项目、174 个执行，纯下拉不好找。
+       *
+       * ⚠️ **所属项目 / 所属执行 / 影响版本都是非必填**（用户确认；禅道页面上也不带红星）。
+       * 有些人只报缺陷、不挂项目，强制必填会把人卡住。
+       *
+       * ⚠️ 刻意**没有**「所属模块 / 所属计划」：
+       * 这两个下拉的候选来自 `/products/{id}/modules|plans`，当前账号一律 `Not allowed`
+       * （实测）。没有候选数据还画下拉，只会给用户一个**空列表框**——比没有这个字段更糟。
+       */
+      const productField = {
+        key: 'productID',
+        kind: 'combo',
+        label: t('field.product'),
+        required: true,
+        options: toOptions(products.map((item) => [String(item.id), item.name])),
+      }
+      const projectField = {
+        key: 'project',
+        kind: 'combo',
+        label: t('field.project'),
+        options: cascade.projects.map((item) => ({ value: String(item.id), label: item.name })),
+        emptyHint: cascadeLoading
+          ? t('combo.loading')
+          : String(values.productID ?? '').trim() === ''
+            ? t('combo.pickProductFirst')
+            : t('combo.noneForProduct'),
+      }
+      /**
+       * 所属执行：**按已选项目级联过滤**。
+       *
+       * 归属判定用 `projectName`（后端从执行显示名 `项目名/执行名` 里切出来的），
+       * 不再前端解析字符串——那属于数据加工，放后端更不容易漂。
+       * 未选项目时给全部（允许跳过项目直接选执行）。
+       */
+      const executionField = {
+        key: 'execution',
+        kind: 'combo',
+        label: t('field.execution'),
+        options: cascade.executions
+          .filter((item) => {
+            const picked = cascade.projects.find((p) => String(p.id) === String(values.project ?? ''))
+            if (picked === undefined) return true
+            return item.projectName === picked.name
+          })
+          .map((item) => ({ value: String(item.id), label: item.name })),
+        emptyHint: cascadeLoading
+          ? t('combo.loading')
+          : t('combo.noneForProject'),
+      }
+      /**
+       * 影响版本：候选来自产品级联（`cascade.builds`），显示名已是禅道格式
+       * （`V1.0.3（Flow）/Flow-1.0.3-beta5`），直接给 label。
+       *
+       * 注意 `value` 可能是字符串 `trunk`（禅道"主干"的哨兵值），不是数字 ID，
+       * 所以全程按字符串处理，不要 Number()。
+       */
+      const versionField = {
+        key: 'openedBuild',
+        kind: 'combo',
+        label: t('field.openedBuild'),
+        options: cascade.builds.map((item) => ({ value: item.id, label: item.name })),
+        emptyHint: cascadeLoading
+          ? t('combo.loading')
+          : String(values.productID ?? '').trim() === ''
+            ? t('combo.pickProductFirst')
+            : t('combo.noneForProduct'),
+      }
+      /**
+       * 分支：决定「模块」与「影响版本」的候选集。
+       *
+       * 实测同一产品下各分支的模块数完全不同（主干 181 / V1.0.0 19 / V1.0.1 57 /
+       * V1.0.2 39 / V1.0.3 72），且模块路径带分支前缀（`/V1.0.0（Flow）/工作台`）。
+       * 所以它必须是一个显式字段，不能隐藏成"默认主干"。
+       *
+       * ⚠️ `value: '0'` 是必需的，不是装饰：
+       * 没有初值时 `values.branch` 是 `undefined`，会引发两个副作用——
+       *   1. 分支下拉拿不到选中项，只显示一个空的「不限」；
+       *   2. 「换产品时清空」的 effect 把 branch 设成 `'0'`，
+       *      又触发「换分支时清空」的 effect，两个 effect 连环重置，
+       *      把 module/builds 反复清掉，界面卡在「加载中…」。
+       * 给它一个稳定初值 `'0'`（主干）就把这条链断开了。
+       */
+      const branchField = {
+        key: 'branch',
+        kind: 'select',
+        label: t('field.branch'),
+        value: '0',
+        // required 同时起两个作用：不插「不限」空项（分支不能为空，
+        // 它决定模块/版本候选），且让下拉在候选未到时保持待选而不是显示"不限"。
+        required: true,
+        options: cascade.branches.map((item) => ({ value: String(item.id), label: item.name })),
+      }
+      /**
+       * 所属模块：**必填**（禅道 form-group.required 九项之一）。
+       *
+       * 这是实测撞出来的：不传 module 禅道直接报「所属模块不能为空」，
+       * 用户点了「确认」才看到失败。早期版本把它判成"做不了"是错的——
+       * 候选数据就在提单页 JSON 的 `moduleOptionMenu` 里。
+       *
+       * `0` 是根节点（路径显示为 `/`），禅道认它作合法值，即"不指定具体模块"。
+       */
+      const moduleField = {
+        key: 'module',
+        kind: 'combo',
+        label: t('field.module'),
+        required: true,
+        options: cascade.modules.map((item) => ({ value: item.id, label: item.path })),
+        emptyHint: cascadeLoading
+          ? t('combo.loading')
+          : String(values.productID ?? '').trim() === ''
+            ? t('combo.pickProductFirst')
+            : t('combo.noneForProduct'),
+      }
       const fields =
         kind === 'bug'
           ? [
-              { key: 'productID', kind: 'select', label: t('field.product'), required: true, options: toOptions(products.map((item) => [String(item.id), item.name])) },
-              { key: 'title', kind: 'text', label: t('field.title'), required: true },
+              productField,
+              branchField,
+              moduleField,
+              projectField,
+              executionField,
+              versionField,
+              { key: 'type', kind: 'select', label: t('field.type'), options: bugTypeOptions(t), value: 'codeerror', required: true },
               { key: 'severity', kind: 'select', label: t('field.severity'), options: severityOptions(t), value: '3', required: true },
               { key: 'pri', kind: 'select', label: t('field.pri'), options: priOptions(t), value: '3', required: true },
-              { key: 'type', kind: 'select', label: t('field.type'), options: bugTypeOptions(t), value: 'codeerror', required: true },
+              { key: 'assignedTo', kind: 'owner', label: t('field.assignedTo') },
+              { key: 'title', kind: 'text', label: t('field.bugTitle'), required: true },
+              // 重现步骤在禅道网页上带红星，但 v2 API 不强制（实测已有多条空 steps 的缺陷）。
+              // UI 上不加 required，避免拦掉"确实没什么可复现步骤"的缺陷。
               { key: 'steps', kind: 'textarea', label: t('field.steps') },
             ]
           : kind === 'task'
@@ -4007,7 +4356,7 @@ window.__ModuleLoader__.load({
                 { key: 'desc', kind: 'textarea', label: t('field.desc') },
               ]
             : [
-                { key: 'productID', kind: 'select', label: t('field.product'), required: true, options: toOptions(products.map((item) => [String(item.id), item.name])) },
+                productField,
                 { key: 'title', kind: 'text', label: t('field.title'), required: true },
                 { key: 'pri', kind: 'select', label: t('field.pri'), options: priOptions(t), value: '3' },
                 { key: 'estimate', kind: 'number', label: t('field.estimate'), value: '0' },
@@ -4017,13 +4366,41 @@ window.__ModuleLoader__.load({
                 { key: 'verify', kind: 'textarea', label: t('field.verify') },
               ]
 
+      /**
+       * 「更多」折叠区里的次要字段。
+       *
+       * 真实提单录屏里，用户只填了 项目/执行/版本/严重程度/优先级/指派/标题。
+       * 这几项多数情况下不填，收进折叠区：默认收起，需要时展开。
+       *
+       * 注意 Bug 类型**不在**这里——它是禅道九项必填之一，
+       * 藏进折叠区会让用户填完主表单点确认才发现漏了。
+       *
+       * 只有缺陷表单有折叠区；任务和需求的字段本来就少，平铺即可。
+       */
+      const moreFields =
+        kind === 'bug'
+          ? [
+              { key: 'deadline', kind: 'date', label: t('field.deadlineShort') },
+              { key: 'estimate', kind: 'number', label: t('field.estimateHours') },
+              { key: 'consumed', kind: 'number', label: t('field.consumedHours') },
+              { key: 'qwtime', kind: 'date', label: t('field.expectedDelivery') },
+            ]
+          : []
+
+      /**
+       * 必填校验与提交都要覆盖**主字段 + 折叠字段**。
+       * 只校验 `fields` 会漏掉折叠区里的必填项（当前折叠区没有必填，但别留这个坑）。
+       */
+      const allFields = [...fields, ...moreFields]
+
       const start = () => {
         const initial = {}
-        for (const field of fields) {
+        for (const field of allFields) {
           if (field.value !== undefined) initial[field.key] = field.value
         }
         setValues(initial)
         setError('')
+        setShowMore(false)
         setOpen(true)
       }
 
@@ -4031,10 +4408,27 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setError('')
         try {
-          const missing = fields.find((field) => field.required && !String(values[field.key] ?? '').trim())
+          const missing = allFields.find((field) => field.required && !String(values[field.key] ?? '').trim())
           if (missing) throw new Error(fill(t('act.required'), { field: missing.label }))
           const payload = { ...values }
-          if (kind === 'bug') payload.openedBuild = ['trunk']
+          // 级联保护：切了项目之后，早先选中的执行可能已不属于新项目。
+          // 不剔掉就会把缺陷挂到**别的项目**的执行下——禅道不会报错，但归属是错的。
+          // 这与"openedBuild 填错值"是同一类问题：宁可不填，也不填错。
+          const pickedProject = String(payload.project ?? '').trim()
+          const pickedExecution = String(payload.execution ?? '').trim()
+          if (pickedProject !== '' && pickedExecution !== '') {
+            // 候选来源已改成产品级联（cascade.executions），校验也要跟着改，
+            // 否则会拿另一套 ID 集合去比对，把合法值误删。
+            const stillValid = (cascade.executions ?? []).some(
+              (item) => String(item.id) === pickedExecution,
+            )
+            if (!stillValid) delete payload.execution
+          }
+          // ⚠️ 这里曾强行写 `openedBuild = ['trunk']`，已移除。
+          // 那条是凭空的假值：该产品的真实版本名是 `Ultra-Flow V1.0.2.1版本第四轮测试` 这类，
+          // 提交 `trunk` 只会让缺陷挂在一个不存在的版本下。
+          // 现在不填影响版本（接口无权限拿候选），
+          // 需要时由人在禅道网页补齐——比自动填一个错值诚实。
           await api('/create', { method: 'POST', body: { kind, fields: payload } })
           setOpen(false)
           REFRESH.emit()
@@ -4073,6 +4467,43 @@ window.__ModuleLoader__.load({
                     t,
                   }),
                 ),
+                // 「更多」折叠区：次要字段默认收起，不挡主流程。
+                moreFields.length > 0
+                  ? h(
+                      'div',
+                      { style: { display: 'flex', flexDirection: 'column', gap: 9 } },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          onClick: () => setShowMore((previous) => !previous),
+                          style: {
+                            alignSelf: 'flex-start',
+                            font: 'inherit',
+                            fontSize: 12,
+                            padding: '2px 8px',
+                            borderRadius: 7,
+                            border: `1px solid ${C.line}`,
+                            background: 'transparent',
+                            color: C.sub,
+                            cursor: 'pointer',
+                          },
+                        },
+                        `${showMore ? '▾' : '▸'} ${t('field.more')}`,
+                      ),
+                      showMore
+                        ? moreFields.map((field) =>
+                            h(FormField, {
+                              key: field.key,
+                              field,
+                              value: values[field.key],
+                              onChange: (next) => setValues((previous) => ({ ...previous, [field.key]: next })),
+                              t,
+                            }),
+                          )
+                        : null,
+                    )
+                  : null,
               ),
               error ? h('div', { style: { fontSize: 12, color: C.danger } }, error) : null,
             )
@@ -6621,12 +7052,18 @@ window.__ModuleLoader__.load({
         () => (bootstrap.kind === 'ready' ? bootstrap.users ?? [] : []),
         [bootstrap],
       )
+      // 项目列表：新建缺陷时填「所属项目」。
+      // 取不到时是空数组，下拉里就只有空选项——所以 UI 侧要能容忍（见 CreateButton）。
+      const projects = useMemo(
+        () => (bootstrap.kind === 'ready' ? bootstrap.projects ?? [] : []),
+        [bootstrap],
+      )
       // 下拉选项数据（新建 / 指派用）经 Context 下发。
       // 曾经是三个模块级可变变量、在**渲染体内**赋值——那是渲染期副作用，
       // 且不触发重渲染（详见 WorkbenchDataContext 的注释）。这里改为正常的 useMemo + Provider。
       const sharedData = useMemo(
-        () => ({ users, products, executions }),
-        [users, products, executions],
+        () => ({ users, products, executions, projects }),
+        [users, products, executions, projects],
       )
 
       const tabs = [

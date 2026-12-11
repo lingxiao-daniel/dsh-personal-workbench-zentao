@@ -5,7 +5,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-471%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-507%20passing-brightgreen.svg)
 
 **为什么需要它**：禅道的"我的待办"只覆盖禅道内部的工作流，而实际工作里
 还有"等别人回复""写文档""准备发布"这类不进禅道的事。这个插件把两者放在一起排优先级，
@@ -118,6 +118,32 @@
 若两个产品**同名**，选项会自动补上编号（`名称 (#id)`）——否则搜出来两条一模一样，无法判断该选哪个；
 不重名时保持纯名称，避免下拉变吵。状态 / 优先级 / 类型这类枚举仍是原生下拉（选项少，不需要搜）。
 
+### 新建禅道对象
+
+「禅道缺陷 / 禅道任务 / 禅道需求」三个页签**右上角**有「新建」按钮，就地提缺陷、建需求。
+
+缺陷表单按**禅道「提 Bug」页的实际填写顺序**排列，依据一份真实提单录屏还原：
+
+**所属产品 → 分支 → 所属模块 → 所属项目 → 所属执行 → 影响版本 →
+Bug 类型 → 严重程度 → 优先级 → 指派给 → Bug 标题 → 重现步骤**
+（次要字段排在后面可折叠：截止日期、预计/实际工时、期望交付时间）
+
+- 五个级联下拉都**可输入筛选**
+- **分支决定「模块」与「影响版本」的候选**：同一产品不同分支的模块集完全不同
+  （实测主干 181 个、V1.0.0 19 个、V1.0.3 72 个），且模块路径带分支前缀
+- **所属模块是必填**（禅道九项必填之一）；`/` 即"不指定具体模块"，是合法值
+- **所属项目 / 所属执行 / 影响版本是非必填**
+- 切换产品或分支会清空被它决定的下拉（留着就是错归属）
+
+> ⚠️ 表单里没有「所属计划」：该项在提单页数据里恒为空、v2 接口也无权限。
+> 好在禅道上它是可选字段，不填也能生单。
+
+> 也**不会**替你填一个假的「影响版本」。早期版本曾固定提交 `trunk`，
+> 而该产品的真实版本名是 `Ultra-Flow V1.0.2.1版本第四轮测试` 这类——填错比空着更糟。
+>
+> 同理，切换项目后若先前选中的执行已不属于新项目，提交前会**剔除**该执行，
+> 而不是把它照发出去挂到别的项目下。
+
 ### 线下任务
 
 新建 / 编辑 / 改状态 / 删除 / 筛选；处理人默认当前账号；
@@ -191,7 +217,7 @@
 dsh plugin --profile web add link:/path/to/this/repo
 
 # 方式二：从打包好的 tgz
-dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.1.tgz
+dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.2.tgz
 
 # 确认插件层已生效
 dsh --profile web --dump-config
@@ -314,7 +340,7 @@ dsh plugin --profile web remove @workspace/dsh-personal-workbench
 快速跑测试：
 
 ```bash
-npm test              # 471 项单元测试（node:test，零第三方依赖）
+npm test              # 507 项单元测试（node:test，零第三方依赖）
 ```
 
 ---

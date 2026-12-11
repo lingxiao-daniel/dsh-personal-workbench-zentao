@@ -2,7 +2,7 @@
 
 ## 一、你会拿到什么
 
-一个 `.tgz` 压缩包，例如 `workspace-dsh-personal-workbench-0.1.1.tgz`（约 209 KB）。
+一个 `.tgz` 压缩包，例如 `workspace-dsh-personal-workbench-0.1.2.tgz`（约 209 KB）。
 
 里面**只有插件代码**，共 16 个文件：`index.js`、`client.js`、`lib/*.mjs`（6 个）、`cordis.patch.yml`、
 `locale/{en,zh}.json`、`icon.svg`、`package.json`、`README.md`、`README.en.md`、`LICENSE`。
@@ -24,7 +24,7 @@
 
 ```bash
 # 1. 安装（用你实际拿到的路径）
-dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.1.tgz
+dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.2.tgz
 
 # 2. 确认插件层已生效（应该能看到 # == @workspace/dsh-personal-workbench 这一段）
 dsh --profile web --dump-config
@@ -94,7 +94,7 @@ dsh plugin --profile web add ./workspace-dsh-personal-workbench-<新版本>.tgz
 ```bash
 cd <插件仓库>
 
-npm test              # 471 项单测必须全绿
+npm test              # 507 项单测必须全绿
 npm run pack:check    # 形状自检：凭据 / 文件清单 / 路径 / 任务 ID 形态
 npm run pack:audit    # 内容反查：拿本机真实数据搜包（只有作者机器上有数据）
 pnpm pack             # 产出 workspace-dsh-personal-workbench-<version>.tgz

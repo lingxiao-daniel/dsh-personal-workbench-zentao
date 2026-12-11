@@ -21,6 +21,291 @@
 
 ## 禅道接口的实测行为
 
+### 严重程度 / 优先级的枚举：不要猜，去读禅道的 picker
+
+**这是一次真实的语义错位事故。** 原来的映射是凭印象写的，全错：
+
+| | 代码原来写的（错） | 禅道实际 |
+|---|---|---|
+| severity 取值 | 1 / 2 / 3 / 4 | **2 / 3 / 4 / 5** |
+| severity 文案 | 致命 / 严重 / 一般 / 提示 | **严重 / 较大 / 一般 / 较小** |
+| pri 取值 | 1 / 2 / 3 / 4 | **1 / 2 / 3** |
+| pri 文案 | 紧急 / 高 / 中 / 低 | **P0 / P1 / P2** |
+
+后果不是"显示得不好看"，而是**用户看到的严重程度是错的**：
+禅道的「较大」被显示成「一般」，禅道的「一般」被显示成「提示」，
+而「较小」根本没有对应项、直接显示成越界的「建议」。
+
+更糟的是 `index.js` 与 `client.js` 两处**还互相矛盾**：
+同一个 4 号，一处叫「建议」、一处叫「提示」。
+
+#### 权威来源怎么找
+
+禅道的 lang 资源（`/lang/zh-cn/bug.json` 等）在该实例上全是 **0 字节**，取不到。
+真正可靠的办法是**读「提 Bug」页面里自带的 picker 定义**：
+
+```
+/biz/bug-create-63.html    → 231KB HTML
+```
+
+里面有两段 `zui-create-*Picker` 属性，直接就是禅道自己的枚举：
+
+```html
+zui-create-severityPicker="{&quot;items&quot;:{&quot;0&quot;:&quot;&quot;,&quot;2&quot;:&quot;严重&quot;,&quot;3&quot;:&quot;较大&quot;,&quot;4&quot;:&quot;一般&quot;,&quot;5&quot;:&quot;较小&quot;},&quot;defaultValue&quot;:&quot;3&quot;}"
+zui-create-priPicker="{&quot;items&quot;:{&quot;1&quot;:&quot;P0&quot;,&quot;2&quot;:&quot;P1&quot;,&quot;3&quot;:&quot;P2&quot;}...
+```
+
+> ⚠️ 该实例 `requestType=PATH_INFO`、`requestFix=-`，
+> 所以 `index.php?m=bug&f=create` 会被解析成**首页**（返回 93KB、标题「首页」）。
+> 必须用路径形态 `/biz/bug-create-63.html` 才拿得到真页面。
+
+#### 用真实数据交叉验证
+
+光读页面还不够，再用 300 条真实缺陷确认取值域：
+
+```
+severity: 2 x3   3 x117   4 x166   5 x14     ← 只有 2-5
+pri:      1 x2   2 x86    3 x212             ← 只有 1-3
+```
+
+两边完全吻合，才敢改。
+
+#### 默认值是对的，别顺手改
+
+禅道 `severityPicker.defaultValue='3'`、`priPicker.defaultValue='3'`，
+插件的 `value: '3'` 正好一致。改枚举时**只改文案与值域，别动默认值**——
+否则新建表单的默认严重程度会从「较大」变成别的东西。
+
+#### 教训
+
+**枚举值属于"可证伪的事实"，不是设计选择。**
+写一个没验证过的枚举，看起来能跑、测试也能过（因为测试夹具是我自己按错的假设写的），
+但用户看到的每个严重程度都是错的。
+
+`test/severity-domain.test.mjs` 现在锁住取值域、文案、两处一致性，
+并用注入验证过：塞回旧表会触发 4 条失败、制造 client/index 不一致会触发 1 条。
+
+### 新建缺陷表单：字段照「真实提单录屏」对齐
+
+字段集合与**顺序**都按一份真实提单录屏还原，不是照网页截图的版面猜的。
+
+录屏还原出的实际操作链：
+
+```
+所属项目 → 所属执行 → 严重程度("一般") → 优先级("P1") →
+当前指派(搜"王祥鹏") → Bug 标题 → 保存
+```
+
+关键观察：**用户完全没碰** 影响版本 / 所属模块 / 所属计划 / Bug 类型 / 重现步骤。
+
+#### 最终方案：直接用禅道提单页自己的数据接口
+
+**`/bug-create-{productID}-{branchID}.json`** —— 这是禅道给「提 Bug」页准备的候选数据。
+
+一个请求同时拿到五组，而且**已按产品（+ 分支）过滤**（产品 63 实测）：
+
+| 字段 | 形态 | 条数 |
+|---|---|---|
+| `branches` | `{ "0": "主干", "128": "V1.0.3（Flow）", … }` | 5 |
+| `projects` | `{ "467": "Ultra-Flow V1.0.0产品开发", … }` | 7 |
+| `executions` | `{ "1455": "Ultra-Flow V1.0.3版本产品开发项目/…", … }` | 6 |
+| `builds` | `[ { value: 1805, text: "V1.0.3（Flow）/Flow-1.0.3-beta5" }, … ]` | 41 |
+| `moduleOptionMenu` | `{ "7060": "/V1.0.3（Flow）/工作台/威胁工作台", … }` | 72 |
+
+##### ⚠️ 模块必须按「产品 + 分支」取，不能只取主干
+
+这是实测撞出来的。同一产品各分支的模块数**差异巨大**：
+
+```
+branch   0 主干            modules=181  builds=41
+branch  63 V1.0.0（Flow）  modules= 19  builds= 9
+branch  64 V1.0.1（Flow）  modules= 57  builds=12
+branch  88 V1.0.2（Flow）  modules= 39  builds=17
+branch 128 V1.0.3（Flow）  modules= 72  builds= 6
+```
+
+而且模块路径带分支前缀（`/V1.0.3（Flow）/工作台`）。
+只取主干会让用户在其它分支下看到一堆对不上的模块。
+
+**所以「分支」是一个显式表单字段**，不能隐藏成"默认主干"——
+它同时决定模块与版本两个候选集。
+
+##### 模块是必填，且 `0` 是合法值
+
+禅道「提 Bug」页的 `form-group.required` 有**九项**（实测）：
+
+```
+product, module, openedBuild, assignedTo, title, type, severity, pri, steps
+```
+
+而 `project`、`execution` 的 form-group **没有** required 类——它们是可选的。
+
+不传 `module` 禅道直接报「**所属模块不能为空**」，用户点「确认」才看到失败。
+`moduleOptionMenu` 里的 `"0" → "/"` 是根节点，禅道认它作合法值（"不指定具体模块"）。
+
+##### 这个坑我踩了三轮
+
+| 轮次 | 方案 | 结果 |
+|---|---|---|
+| 1 | 「影响版本 / 执行 / 模块」一起判死（产品级接口无权限） | ❌ 用户录屏里明明填了 |
+| 2 | 全局 `/projects` + `/executions` 本地拼归属 | ❌ 项目无 product、执行 product 恒 0，拼不出 |
+| 3 | 提单页 `-0.json`（只取主干） | ⚠️ 能生单，但模块对不上分支 |
+| 4 | **提单页 `-{productID}-{branchID}.json`** | ✅ 模块/版本都随分支 |
+
+共同教训有两条：
+
+1. **一个接口无权限 ≠ 这个字段做不了**——先找那个"必须知道这个关系"的既有数据源；
+2. **有了 `required` 清单就直接照抄**，别凭"之前能建单"推断——
+   我一开始只把 `productID`/`title` 设成必填，结果第一次真提交就被模块卡住。
+
+#### 项目 → 执行 的归属靠显示名前缀
+
+执行在禅道里的显示名是 `项目名/执行名`。后端切成 `name` + `projectName`，前端按 `projectName` 匹配。
+
+实测依据：**0 个孤儿执行**，两个有执行的项目各匹配 3 个，不多不少。
+
+> ⚠️ `projectExecutionPairs` 字段**不能用**：那是另一套互不重合的 ID 集合
+> （21 对里只有 1 对的 project 出现在 `projects` 里），拿它做关联会大面积失配。
+
+#### 版本值是字符串，不是数字 ID
+
+`builds[].value` 可能是 `"trunk"`（禅道"主干"的哨兵值），也可能是数字 ID 的字符串形态。
+`openedBuild` 全程按**字符串**处理，**不要 `Number()`**——
+那样 `trunk` 会变成 `NaN`，缺陷就挂到一个不存在的版本上。
+
+#### 换产品要清掉产品从属字段
+
+产品一换，先前选的项目/执行/版本都属于旧产品，留着就是错归属。
+用 `lastProduct` ref 只在**真的变了**时才清，避免首次打开就把初值清掉。
+
+#### 还差的一个：所属计划
+
+| 字段 | 状态 |
+|---|---|
+| 所属模块 | ✅ 已做（`moduleOptionMenu`，按产品+分支） |
+| 所属计划 | ❌ 仍未做：提单页 JSON 里 `plans` 恒为空数组，`/products/{id}/plans` 是 `Not allowed` |
+
+所属计划没有候选数据，所以**不画下拉**——空列表框比没有字段更糟。
+好在这项在禅道页面上是 `required=false`，不填也能生单。
+
+#### 影响版本的显示格式要对齐禅道
+
+build 记录的字段是 `name`（`beta6版本`）与 `branchName`（`V1.0.0（Flow）`），
+禅道把它们拼成 `分支/版本` 显示。实测禅道页面里的选项文本：
+
+```
+value=237, text="V1.0.0（Flow）/beta6版本"
+value=255, text="主干,V1.0.0（Flow）/告警存储ES版本"
+```
+
+所以 `executionBuilds()` 返回的 `displayName` 按 `branchName/name` 拼；
+只给 `name` 会让用户在自己的下拉里对不上禅道界面上的名字。
+**多分支时禅道就是把整个 `branchName` 拼进去**（`主干,V1.0.0（Flow）/…`），照抄即可。
+
+#### 同值/越界的边界
+
+- `executionBuilds(0)` → `[]`（不请求，非法入参不该打禅道）
+- `executionBuilds(999999)` → 抛 `Execution does not exist.`（真实错误要透出，不要静默吞掉）
+
+级联在真实数据上验证过：
+
+```
+未选项目 → 174 条候选
+选项目 467 "Ultra-Flow V1.0.0产品开发" → 5 条候选
+```
+
+#### 级联必须带失效剔除
+
+切项目之后，早先选中的执行可能已不属于新项目。**不剔掉就会把缺陷挂到别的项目的执行下**——
+禅道不报错，但归属是错的。这与"openedBuild 填错值"是同一类问题：**宁可不填，也不填错**。
+提交前会校验 `item.project === payload.project`，不成立就 `delete payload.execution`。
+
+#### 所属项目 / 所属执行都是非必填
+
+用户确认，禅道页面上也不带红星。有些人只报缺陷、不挂项目，强制必填会把人卡住。
+
+#### v2 上这些产品级接口确实全无权限（但别就此放弃字段）
+
+实测该账号访问下列接口**一律 `Not allowed`**：
+
+| 接口 | 用途 | 实测结果 |
+|---|---|---|
+| `/products/{id}/builds` | 影响版本 | `Not allowed` |
+| `/products/{id}/modules` | 所属模块 | `Not allowed` |
+| `/products/{id}/executions` | 所属执行 | `Not allowed` |
+| `/products/{id}/plans` | 所属计划 | `Not allowed` |
+| `/builds`（全局） | 影响版本 | `Not allowed` |
+| `/projects`（全局） | 所属项目 | ✅ 36 条 |
+
+**这一列 `Not allowed` 曾经让我把三个字段判成"做不了"，三个后来都做出来了**：
+
+| 字段 | 最终通路 |
+|---|---|
+| 所属执行 | 全局 `/executions?status=all` |
+| 影响版本 | 提单页 JSON 的 `builds` |
+| 所属模块 | 提单页 JSON 的 `moduleOptionMenu` |
+
+只有「所属计划」到现在还是空的（`plans` 在提单页 JSON 里恒为空数组）。
+
+> 教训不是"要多试几条路"，而是：**判断一个字段能不能做，不该看"我最先想到的那个接口"，
+> 而该看"禅道自己是怎么把它填出来的"。** 提单页必须渲染这些下拉，
+> 所以它的数据源里一定有——去读那个页面，比在 v2 上试路径快得多。
+
+### 「解决」动作的解决版本：必须是下拉，不能是文本框
+
+**真实问题**：点「解决」时，「解决版本」是一个**空白文本框**，没有任何候选。
+
+而禅道网页上它是一个 picker——录制 `2026_12_11 13_52_57` 里点开 `pick-_pick150`，
+从 `V1.0.3（Flow）/Flow-1.0.3-beta5` 这类里选。
+
+**空白文本框的问题不只是"不好用"**：用户不知道填 ID 还是版本名，
+而且这个字段是自由文本，填错了禅道不会拦——版本归属就错了。
+这与 `openedBuild` 硬编码 `trunk` 是同一类问题：**给用户一个能填错的框，比不给更糟。**
+
+#### 候选怎么取
+
+按该缺陷的 `product` 拉 `create-options?productID=X&branchID=0`。
+
+用 **branch 0** 而不是缺陷自己的分支，理由是实测出来的：
+
+```
+branch   0 主干 → 41 个 build  ← 该产品的全量合集，且每条名字自带分支前缀
+branch 128     →  6 个 build  ← 只有自己分支的
+```
+
+缺陷记录里**没有 `branch` 字段**（实测 92201 只有 product/openedBuild/executionName），
+所以也没法按分支精确过滤。用 branch 0 的合集反而让用户在一个下拉里看到全部可选版本，
+每条都带 `V1.0.3（Flow）/` 这样的前缀，不会选错。
+
+#### 注入方式是"渲染时合并"，不是改 actionsFor
+
+`actionsFor(kind, item, t)` 是**纯函数**，没有网络上下文。
+把异步候选塞进去会破坏它的可测试性。
+
+所以在 `ActionBar` 里用 `fieldsOf(action)` 在渲染与校验时合并候选：
+
+```js
+const fieldsOf = (action) =>
+  action.id !== 'resolve' || buildOptions.length === 0
+    ? action.fields
+    : action.fields.map((f) => f.key === 'resolvedBuild' ? { ...f, options: buildOptions } : f)
+```
+
+> ⚠️ 注入必须同时覆盖**渲染**与**必填校验**（`fieldsOf(open).map` 和 `fieldsOf(open).find`）。
+> 只改渲染、校验仍读 `open.fields` 的话，将来给这个字段加 required 就会静默失效。
+
+### 新建缺陷：不要硬编码 `openedBuild`
+原实现提交前写 `payload.openedBuild = ['trunk']`。这是**凭空的假值**：
+该产品的真实版本名是 `Ultra-Flow V1.0.2.1版本第四轮测试` 这类，提交 `trunk`
+只会让缺陷挂在一个不存在的版本下。已移除——宁可空着让人去网页补，也不填错值。
+
+### `steps` 在网页端是必填，但 v2 API 不强制
+
+禅道「提 Bug」页把「重现步骤」标红星，但实测该产品下**已有多条 `steps` 为空的缺陷**
+（如 #91267、#91150）。网页端的红星是表单校验，不是接口契约。
+所以 `CREATE_SPEC.bug.required` 只保留 `productID` 与 `title`——
+照抄网页必填项会让 Agent 因为少填一步被 400 挡住。
+
 ### `browseType=assignedtome` 在缺陷上完全失效
 
 不是"恰好没有数据"——某产品的未关闭缺陷**都有真实指派人**，该视图仍返回 **0**。

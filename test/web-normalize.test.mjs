@@ -49,8 +49,11 @@ test('normalizeBug：状态/严重度/优先级/负责人映射', () => {
   )
   assert.equal(bug.id, 90001)
   assert.equal(bug.statusText, '已解决')
-  assert.equal(bug.severityText, '一般')
-  assert.equal(bug.priText, '高')
+  // 严重程度 3 = 「较大」、优先级 2 = 「P1」：
+  // 取值域与文案都照禅道自己的 severityPicker / priPicker，
+  // 不是 1-4 的「致命/严重/一般/提示」，也不是「紧急/高/中/低」。
+  assert.equal(bug.severityText, '较大')
+  assert.equal(bug.priText, 'P1')
   assert.equal(bug.typeText, '代码错误')
   assert.equal(bug.ownerName, '张三')
   assert.equal(bug.resolvedByName, '王五')
@@ -148,7 +151,7 @@ test('normalizeStory：状态/阶段/优先级', () => {
   )
   assert.equal(story.statusText, '激活')
   assert.equal(story.stageText, '研发中')
-  assert.equal(story.priText, '高')
+  assert.equal(story.priText, 'P1')
   assert.equal(story.assignedToName, '张三')
 })
 

@@ -142,10 +142,28 @@ const MAX_BODY_BYTES = 64 * 1024
 
 /** 缺陷状态码 → 中文。 */
 const BUG_STATUS_TEXT = { active: '激活', resolved: '已解决', closed: '已关闭', postponed: '已延期' }
-/** 缺陷严重程度码 → 中文（禅道 1 最高）。 */
-const SEVERITY_TEXT = { 1: '致命', 2: '严重', 3: '一般', 4: '建议' }
-/** 优先级码 → 中文。 */
-const PRI_TEXT = { 1: '紧急', 2: '高', 3: '中', 4: '低' }
+/**
+ * 缺陷严重程度码 → 中文。
+ *
+ * ⚠️ **不是 1-4，而是 2-5**（且 `0` 是空值占位）。权威来源是禅道自己的
+ * 「提 Bug」页里 `severityPicker` 的 `items`：
+ *   {"0":"","2":"严重","3":"较大","4":"一般","5":"较小"}
+ * 实测 300 条真实缺陷，取值也只落在 2/3/4/5 —— 从没出现过 1 或 6。
+ *
+ * 旧表写的是 `{1:'致命',2:'严重',3:'一般',4:'建议'}`，
+ * 结果把「较大」显示成「一般」、「一般」显示成「提示」、「较小」根本没定义。
+ * 这类枚举**不要靠猜**，去禅道页面读它的 items。
+ */
+const SEVERITY_TEXT = { 2: '严重', 3: '较大', 4: '一般', 5: '较小' }
+/**
+ * 优先级码 → 中文。
+ *
+ * ⚠️ 禅道实际是 **P0/P1/P2**（取值 1/2/3），不是「紧急/高/中/低」。
+ * 权威来源：同一页面的 `priPicker` `items` = {"1":"P0","2":"P1","3":"P2"}；
+ * 实测 300 条缺陷只出现 pri=1/2/3，没有 4。
+ * 保留 P 编号而不是译成形容词：禅道界面上就叫 P0/P1/P2，用户按这个对齐。
+ */
+const PRI_TEXT = { 1: 'P0', 2: 'P1', 3: 'P2' }
 /** 任务状态码 → 中文。 */
 const TASK_STATUS_TEXT = { wait: '未开始', doing: '进行中', done: '已完成', pause: '已暂停', cancelled: '已取消', closed: '已关闭' }
 /** 需求状态码 → 中文。 */
@@ -245,9 +263,29 @@ const ACTION_SPEC = {
 const CREATE_SPEC = {
   bug: {
     collection: 'bugs',
-    fields: ['productID', 'title', 'openedBuild', 'project', 'execution', 'severity', 'pri', 'type', 'steps', 'story'],
-    numeric: ['productID', 'project', 'execution', 'severity', 'pri', 'story'],
-    required: ['productID', 'title'],
+    // ⚠️ 白名单漏字段 = 静默丢弃：`pickFields` 只保留这里列出的键，
+    // 漏了就是"提交成功但字段没生效"（与指派那次同一个坑）。
+    // 这里的字段对应禅道「提 Bug」页能落地的那部分；
+    // openedBuild / module / plan / execution 暂缺，因为产品级接口对你当前账号 Not allowed。
+    // `estimate` / `consumed` 是工时（预计/实际），禅道自己也用这两个名字。
+    fields: [
+      'productID', 'title', 'openedBuild', 'project', 'execution', 'module', 'branch',
+      'severity', 'pri', 'type', 'steps', 'story',
+      'assignedTo', 'deadline', 'estimate', 'consumed', 'qwtime',
+    ],
+    numeric: ['productID', 'project', 'execution', 'branch', 'severity', 'pri', 'story', 'estimate', 'consumed'],
+    /**
+     * 必填项对齐禅道「提 Bug」页的 form-group.required（实测 9 项）：
+     *   product, module, openedBuild, assignedTo, title, type, severity, pri, steps
+     *
+     * 但只把我们**界面上确实提供**的几项设成必填。
+     * 其中 `module` 是实测撞出来的：不传它禅道直接报「所属模块不能为空」——
+     * 早期版本把它判成"做不了"，结果生不出单。
+     *
+     * 注意 `steps` 仍是**非**必填：网页端标红星，但 v2 API 实测允许空
+     * （该产品下已有多条 steps 为空的缺陷）。网页红星是表单校验，不是接口契约。
+     */
+    required: ['productID', 'title', 'module'],
   },
   task: {
     collection: 'tasks',
@@ -709,6 +747,12 @@ class ZentaoClient {
     this.userNames = undefined
     /** @type {{ at: number, value: Array<{ id: number, name: string }> } | undefined} */
     this.productsCache = undefined
+    /** @type {{ at: number, value: Array<{ id: number, name: string, status: string, parent: number }> } | undefined} */
+    this.projectsCache = undefined
+    /** @type {BoundedMap<string, { at: number, value: unknown }>} 执行下的版本列表（键是执行 ID） */
+    this.buildsCache = new BoundedMap()
+    /** @type {BoundedMap<string, { at: number, value: unknown }>} 新建表单的级联候选（键是产品 ID） */
+    this.createOptionsCache = new BoundedMap()
     /** @type {{ at: number, value: Array<Record<string, unknown>> } | undefined} */
     this.executionsCache = undefined
     /** @type {{ at: number, value: Array<{ account: string, realname: string }> } | undefined} */
@@ -772,13 +816,18 @@ class ZentaoClient {
     this.mineGeneration = (this.mineGeneration ?? 0) + 1
     this.userNames = undefined
     this.productsCache = undefined
+    this.projectsCache = undefined
     this.executionsCache = undefined
     this.usersCache = undefined
-    // 这三个 Map 的 key 含用户输入或账号×产品×视图组合，必须带上限
+    // 这些 Map 的 key 含用户输入或账号×产品×视图组合，必须带上限
     // （见 BoundedMap：超过上限按最久未访问淘汰）。
     this.searchCache = new BoundedMap()
     this.bugsCache = new BoundedMap()
     this.myStoriesCache = new BoundedMap()
+    // 版本列表按执行 ID 缓存，同样带上限。
+    this.buildsCache = new BoundedMap()
+    // 新建表单级联候选按产品 ID 缓存。
+    this.createOptionsCache = new BoundedMap()
     // 进行中的取数 Promise（单飞去重用）。key 与各自缓存一致。
     this.inflight = new Map()
     // 作用域客户端同样要换：它的 cookie 属于**上一个账号**，
@@ -1286,6 +1335,185 @@ class ZentaoClient {
         // 迭代按 ID 倒序（最新的排最前）。
         .sort((left, right) => right.id - left.id)
       this.executionsCache = { at: Date.now(), value }
+      return value
+    })
+  }
+
+  /**
+   * 某个产品下「新建缺陷」要用的级联候选：项目 / 执行 / 版本。
+   *
+   * ⚠️ 这是本项目里**最重要的一处通路选择**，值得说清楚：
+   *
+   * 我先后试过三条路，前两条都不对：
+   *   1. `/products/{id}/projects|executions|builds` → 全部 `Not allowed`
+   *   2. 用 `/projects` + `/executions` 全局列表本地拼 → 项目记录**没有 product 字段**，
+   *      执行记录的 `product` 又恒为 0（`multiple=1` 表示多产品执行），拼不出来
+   *   3. ✅ **禅道「提 Bug」页自己用的下载接口**：
+   *      `/bug-create-{productID}-0.json`
+   *
+   * 第 3 条才是对的：那是**禅道自己**给提单页准备的候选数据，已经按产品过滤过，
+   * 一个请求就把 projects / executions / builds 全拿到。
+   * 与其在 v2 上拼凑一个近似答案，不如用它自己的数据源。
+   *
+   * 数据形态（实测产品 63）：
+   *   branches   : { "0": "主干", "128": "V1.0.3（Flow）", ... }   5 个
+   *   projects   : { "467": "Ultra-Flow V1.0.0产品开发", ... }   7 个
+   *   executions : { "1455": "Ultra-Flow V1.0.3版本产品开发项目/…", ... }
+   *   builds     : [ { value: 1805, text: "V1.0.3（Flow）/Flow-1.0.3-beta5" }, ... ]
+   *   moduleOptionMenu : { "2922": "/工作台/个人工作台", ... }
+   *
+   * ⚠️ **模块必须按「产品 + 分支」取**，不能只取 branch=0：
+   * 实测各分支的模块数完全不同（主干 181 / V1.0.0 19 / V1.0.1 57 / V1.0.2 39 / V1.0.3 72），
+   * 而且模块路径带分支前缀（`/V1.0.0（Flow）/工作台`）。
+   * 只取主干会让用户在其它分支下看到一堆对不上的模块。
+   *
+   * 「项目 → 执行」的归属靠**执行显示名的前缀** `项目名/` 判断：
+   * 实测 0 个孤儿执行，两个有执行的项目各匹配 3 个。
+   * `projectExecutionPairs` 不能用——那是另一套互不重合的 ID 集合（7 个项目里只有 1 个在里面）。
+   *
+   * @param {number} productID - 产品 ID。
+   * @param {number} [branchID] - 分支 ID，默认 0（主干）。模块/版本随它变。
+   * @returns {Promise<{branches: object[], projects: object[], executions: object[], builds: object[], modules: object[]}>}
+   */
+  async createOptions(productID, branchID = 0) {
+    const id = Number(productID)
+    const branch = Number(branchID) || 0
+    const empty = { branches: [], projects: [], executions: [], builds: [], modules: [] }
+    if (!Number.isFinite(id) || id <= 0) return empty
+    const key = `createOptions::${id}::${branch}`
+    const now = Date.now()
+    if (this.createOptionsCache.has(key)) {
+      const hit = this.createOptionsCache.get(key)
+      if (hit !== undefined && now - hit.at < LIST_TTL_MS) return /** @type {any} */ (hit.value)
+    }
+    return singleFlight(this.inflight, key, async () => {
+      const scope = this.scopeClient()
+      if (scope === undefined) return empty
+      const ready = await scope.ensureSession()
+      if (!ready.ok) return empty
+      const payload = await scope.fetchJson(`/bug-create-${id}-${branch}.json`)
+      const data = payload ?? {}
+      // 分支列表在每个分支的响应里都一样，取当前响应的即可（含当前分支名）。
+      const branches = Object.entries(data.branches ?? {}).map(([bid, name]) => ({
+        id: Number(bid),
+        name: String(name ?? '').trim(),
+      }))
+      const projects = Object.entries(data.projects ?? {}).map(([pid, name]) => ({
+        id: Number(pid),
+        name: String(name ?? ''),
+      }))
+      // 执行显示名是 `项目名/执行名`；同时把归属项目算出来，前端就不必再解析字符串。
+      const executions = Object.entries(data.executions ?? {}).map(([eid, full]) => {
+        const text = String(full ?? '')
+        const slash = text.indexOf('/')
+        return {
+          id: Number(eid),
+          name: slash >= 0 ? text.slice(slash + 1) : text,
+          fullName: text,
+          // 归属项目名（斜杠前那段）；没斜杠就是空。
+          projectName: slash >= 0 ? text.slice(0, slash) : '',
+        }
+      })
+      const builds = (Array.isArray(data.builds) ? data.builds : [])
+        .map((item) => ({
+          // `trunk` 是禅道的哨兵值（主干），不是数字 ID。
+          id: String(item.value ?? ''),
+          name: String(item.text ?? ''),
+        }))
+        .filter((item) => item.id !== '')
+      /**
+       * 模块候选。键是模块 ID，值是带层级前缀的路径（`/工作台/个人工作台`）。
+       * `0` 是根节点（显示为 `/`），也就是"不指定模块"——禅道把它当合法值。
+       */
+      const modules = Object.entries(data.moduleOptionMenu ?? {}).map(([mid, path]) => ({
+        id: String(mid),
+        path: String(path ?? ''),
+      }))
+      const value = { branches, projects, executions, builds, modules }
+      this.createOptionsCache.set(key, { at: Date.now(), value })
+      return value
+    })
+  }
+
+  /**
+   * 项目列表（5 分钟缓存）。
+   *
+   * 用途：新建缺陷时填「所属项目」。
+   *
+   * 为什么用全局 `/projects` 而不是 `/products/{id}/projects`：
+   * 后者对当前账号返回 `Not allowed`（实测），而前者能正常取到 15 条。
+   * 产品级接口无权限时不要假装能用——换一条真有权限的通路。
+   */
+  async projects() {
+    const now = Date.now()
+    if (this.projectsCache !== undefined && now - this.projectsCache.at < LIST_TTL_MS) {
+      return /** @type {any} */ (this.projectsCache.value)
+    }
+    return singleFlight(this.inflight, 'projects', async () => {
+      if (this.projectsCache !== undefined && Date.now() - this.projectsCache.at < LIST_TTL_MS) {
+        return /** @type {any} */ (this.projectsCache.value)
+      }
+      // `/projects` 默认只回 20 条，必须翻页取全。
+      const all = await this.paged('/projects', 'projects')
+      const value = all
+        .map((item) => ({
+          id: Number(item.id),
+          name: String(item.name ?? ''),
+          status: String(item.status ?? ''),
+          parent: Number(item.parent ?? 0),
+        }))
+        .filter((item) => item.id > 0)
+        // 按名称排序：新建表单里用户是按名字找项目的。
+        .sort((left, right) => left.name.localeCompare(right.name, 'zh-Hans-CN'))
+      this.projectsCache = { at: Date.now(), value }
+      return value
+    })
+  }
+
+  /**
+   * 某个执行下的版本（build）列表。
+   *
+   * 用途：「提 Bug」表单里填「影响版本」。
+   *
+   * ⚠️ 为什么不是 `/products/{id}/builds`：那个接口对当前账号是 `Not allowed`（实测）。
+   * 但**执行级**的 `/executions/{id}/builds` 有权限（实测执行 471 返回 6 条）。
+   * 一次无权限不要紧，别就此判定整个字段做不了——先找替代通路。
+   *
+   * 返回的 `displayName` 复刻禅道的显示格式 `branchName/name`：
+   * 用户在禅道界面上看到的是 `V1.0.0（Flow）/beta6版本`，
+   * 只给 `name`（`beta6版本`）会让他对不上号。
+   *
+   * @param {number} execution - 执行 ID。
+   * @returns {Promise<Array<{id:number, name:string, branchName:string, displayName:string}>>}
+   */
+  async executionBuilds(execution) {
+    const id = Number(execution)
+    if (!Number.isFinite(id) || id <= 0) return []
+    const key = `builds::${id}`
+    const now = Date.now()
+    if (this.buildsCache.has(key)) {
+      const hit = this.buildsCache.get(key)
+      if (hit !== undefined && now - hit.at < LIST_TTL_MS) return /** @type {any} */ (hit.value)
+    }
+    return singleFlight(this.inflight, key, async () => {
+      const payload = await this.request(`/executions/${id}/builds`)
+      const raw = payload?.builds
+      const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? Object.values(raw) : []
+      const value = list
+        .map((item) => {
+          const name = String(item.name ?? '')
+          const branchName = String(item.branchName ?? '')
+          return {
+            id: Number(item.id),
+            name,
+            branchName,
+            // 禅道的显示格式是 `分支/版本`；没有分支时只显示版本名。
+            displayName: branchName !== '' && branchName !== '主干' ? `${branchName}/${name}` : name,
+          }
+        })
+        .filter((item) => item.id > 0)
+        .sort((left, right) => right.id - left.id)
+      this.buildsCache.set(key, { at: Date.now(), value })
       return value
     })
   }
@@ -3790,11 +4018,14 @@ function buildRoutes(client, ctx, store) {
       kind: 'exact',
       path: `${ROUTE_PREFIX}/bootstrap`,
       handler: handler(async () => {
-        const [session, products, executions, users] = await Promise.all([
+        const [session, products, executions, users, projects] = await Promise.all([
           client.ensureSession(),
           client.products(),
           client.executions(),
           client.users().catch(() => []),
+          // 项目列表用于新建缺陷时选「所属项目」。
+          // 取不到就退回空数组：少一个下拉项不该让整个面板打不开。
+          client.projects().catch(() => []),
         ])
         return {
           user: {
@@ -3804,6 +4035,7 @@ function buildRoutes(client, ctx, store) {
           products,
           executions,
           users,
+          projects,
         }
       }),
     },
@@ -3905,6 +4137,32 @@ function buildRoutes(client, ctx, store) {
       kind: 'exact',
       path: `${ROUTE_PREFIX}/users`,
       handler: handler(async () => ({ users: await client.users() })),
+    },
+    {
+      /**
+       * 新建缺陷表单的级联候选：某个产品下的 项目 / 执行 / 版本。
+       *
+       * 参数：`productID`（必填）。没有它就没法级联——返回空集合。
+       *
+       * 为什么合并成一个路由：
+       * 这三项数据在禅道那边是**同一个响应**（`/bug-create-{id}-0.json`），
+       * 拆成三个路由会让前端打三次、后端做三次相同请求。
+       *
+       * 为什么能直接按产品过滤：那是禅道自己给「提 Bug」页准备的候选，
+       * 已按产品过滤过；而 v2 的 `/products/{id}/projects|executions|builds`
+       * 对当前账号全是 `Not allowed`（实测）。
+       */
+      kind: 'exact',
+      path: `${ROUTE_PREFIX}/create-options`,
+      handler: handler(async (url) => {
+        const productID = Number(url.searchParams.get('productID') ?? 0)
+        const branchID = Number(url.searchParams.get('branchID') ?? 0) || 0
+        if (!Number.isFinite(productID) || productID <= 0) {
+          return { branches: [], projects: [], executions: [], builds: [], modules: [] }
+        }
+        // 分支影响 模块 与 版本 两个候选集，必须传下去。
+        return client.createOptions(productID, branchID)
+      }),
     },
     {
       kind: 'exact',

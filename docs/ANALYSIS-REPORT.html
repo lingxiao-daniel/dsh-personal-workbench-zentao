@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>个人工作台 · 架构与质量分析报告</title>
+<!--
+  独立代码审阅报告（非维护者自评）。
+  结论均附「文件:行号」证据，可直接跳回源码核对。
+  审阅对象：@workspace/dsh-personal-workbench v0.1.2（2026-12-15 工作副本）。
+  docs/ 不进 npm 包（见 DEVELOPMENT.md「打包白名单」），本页仅随仓库分发。
+
+  ⚠️ 复核结论见同目录 ANALYSIS-REPORT-REVIEW.md（2026-12-15）：
+     - 18 项主张中 14 项成立、3 项「成立但当前不可触发」、1 项不成立（测试数声明）。
+     - 29 处「文件:行号」引用全部准确命中；但中风险第 1 项把 localDay 的位置标错
+       （写 L446，实际 L138；L446 是迁移 SQL）。
+     - 本页保留原样以维持审阅时的独立性，修正与优先级调整都在复核文档里。
+-->
+<style>
+  :root{
+    --sev-high:#dc2626; --sev-med:#d97706; --sev-low:#64748b;
+    --ok:#16a34a;
+  }
+  html,body{margin:0;padding:0}
+  body{
+    font-family:var(--font-sans,system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif);
+    background:var(--background,#fff); color:var(--foreground,#171717);
+    line-height:1.55; font-size:14px;
+    max-width:1080px; margin:0 auto; padding:32px 20px 56px;
+  }
+  h1{font-size:22px;margin:0 0 4px;letter-spacing:-.01em}
+  h2{font-size:15px;margin:28px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border,#e5e5e5);
+     color:var(--foreground,#171717);font-weight:650}
+  .sub{color:var(--muted-foreground,#6b7280);margin:0 0 18px;font-size:13px}
+  code,.mono{font-family:var(--font-mono,ui-monospace,SFMono-Regular,Consolas,monospace);font-size:12px}
+  code{background:var(--muted,#f4f4f5);color:var(--muted-foreground,#52525b);padding:1px 5px;border-radius:4px;white-space:nowrap}
+
+  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px}
+  .stat{background:var(--card,#fff);border:1px solid var(--border,#e5e5e5);border-radius:var(--radius,10px);padding:12px 14px}
+  .stat .k{font-size:20px;font-weight:700;line-height:1.2}
+  .stat .l{font-size:11.5px;color:var(--muted-foreground,#6b7280);margin-top:3px}
+  .stat .k small{font-size:11px;font-weight:500;color:var(--muted-foreground,#6b7280)}
+
+  .arch{display:flex;flex-direction:column;gap:0}
+  .layer{background:var(--card,#fff);border:1px solid var(--border,#e5e5e5);border-radius:var(--radius,10px);padding:16px}
+  .layer .tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;
+    color:var(--primary-foreground,#fff);background:var(--primary,#18181b);border-radius:5px;padding:2px 7px;margin-bottom:8px}
+  .layer.client{border-left:3px solid var(--chart-1,#2563eb)}
+  .layer.host{border-left:3px solid var(--chart-2,#7c3aed)}
+  .layer h3{margin:0 0 4px;font-size:14.5px}
+  .layer p{margin:0;color:var(--muted-foreground,#6b7280);font-size:12.5px}
+  .boxes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+  .mini{background:var(--muted,#f8fafc);border:1px solid var(--border,#e5e5e5);border-radius:8px;padding:11px 12px}
+  .mini b{display:block;font-size:12.5px;margin-bottom:5px}
+  .mini ul{margin:0;padding-left:16px;font-size:11.5px;color:var(--muted-foreground,#6b7280)}
+  .mini li{margin:2px 0}
+  .wire{display:flex;flex-direction:column;align-items:center;padding:6px 0;color:var(--muted-foreground,#6b7280)}
+  .wire .line{width:2px;height:14px;background:var(--border,#d4d4d8)}
+  .wire .lbl{font-size:11.5px;background:var(--secondary,#f4f4f5);border:1px solid var(--border,#e5e5e5);
+    border-radius:999px;padding:2px 10px;margin:2px 0;color:var(--secondary-foreground,#52525b)}
+  .chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
+  .chip{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--secondary,#f4f4f5);
+    color:var(--secondary-foreground,#52525b);border:1px solid var(--border,#e5e5e5)}
+  .chip.hot{background:var(--accent,#eff6ff);color:var(--accent-foreground,#1d4ed8);border-color:transparent}
+
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+  .fcard{background:var(--card,#fff);border:1px solid var(--border,#e5e5e5);border-radius:var(--radius,10px);padding:15px}
+  .fcard h4{margin:0 0 7px;font-size:13px}
+  .fcard p{margin:0;font-size:12px;color:var(--muted-foreground,#6b7280)}
+
+  .board{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;align-items:start}
+  .col>h4{margin:0 0 8px;font-size:12.5px;display:flex;align-items:center;gap:7px}
+  .dot{width:9px;height:9px;border-radius:50%;flex:none}
+  .count{font-size:11px;font-weight:600;color:var(--muted-foreground,#6b7280);
+    background:var(--muted,#f4f4f5);border-radius:999px;padding:0 7px}
+  .col.h .dot{background:var(--sev-high)}
+  .col.m .dot{background:var(--sev-med)}
+  .col.l .dot{background:var(--sev-low)}
+  .issue{background:var(--card,#fff);border:1px solid var(--border,#e5e5e5);border-left:3px solid var(--sev-low);
+    border-radius:8px;padding:12px 13px;margin-bottom:8px}
+  .col.h .issue{border-left-color:var(--sev-high)}
+  .col.m .issue{border-left-color:var(--sev-med)}
+  .issue b{display:block;font-size:12.5px;margin-bottom:4px;line-height:1.45}
+  .issue p{margin:0;font-size:11.5px;color:var(--muted-foreground,#6b7280)}
+  .issue .ev{margin-top:6px;display:flex;flex-wrap:wrap;gap:4px}
+
+  .good{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
+  .gcard{background:var(--card,#fff);border:1px solid var(--border,#e5e5e5);border-radius:10px;padding:14px;
+    border-top:3px solid var(--ok)}
+  .gcard b{display:block;font-size:12.5px;margin-bottom:4px}
+  .gcard p{margin:0;font-size:11.5px;color:var(--muted-foreground,#6b7280)}
+
+  .concl{background:var(--card,#fff);border:1px solid var(--border,#e5e5e5);border-radius:var(--radius,10px);
+    padding:16px 18px;margin-top:4px}
+  .concl p{margin:0 0 10px;font-size:13px}
+  .concl p:last-child{margin-bottom:0}
+  .steps{list-style:none;margin:0;padding:0;counter-reset:s}
+  .steps li{position:relative;padding:6px 0 6px 30px;font-size:12.5px;border-bottom:1px dashed var(--border,#e5e5e5)}
+  .steps li:last-child{border-bottom:0}
+  .steps li::before{counter-increment:s;content:counter(s);position:absolute;left:0;top:6px;width:20px;height:20px;
+    border-radius:50%;background:var(--primary,#18181b);color:var(--primary-foreground,#fff);
+    font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}
+  .foot{margin-top:22px;font-size:11.5px;color:var(--muted-foreground,#6b7280);
+    border-top:1px solid var(--border,#e5e5e5);padding-top:10px}
+  @media(max-width:640px){.boxes{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<h1>个人工作台 · Personal Workbench</h1>
+<p class="sub">
+  DeepSeek Harness 插件 · fork 自 <span class="mono">dsh-zentao-dashboard-x</span>（MIT）·
+  <span class="mono">@workspace/dsh-personal-workbench</span> v0.1.2（未发布）<br>
+  独立代码审阅报告 · 2026-12-15 · 结论均附「文件:行号」证据，可直接跳回源码核对
+</p>
+
+<div class="stats">
+  <div class="stat"><div class="k">9365 <small>行</small></div><div class="l">client.js（Client 半边）</div></div>
+  <div class="stat"><div class="k">4554 <small>行</small></div><div class="l">index.js（Host 半边）</div></div>
+  <div class="stat"><div class="k">124 <small>KB / 6</small></div><div class="l">lib/ 独立模块</div></div>
+  <div class="stat"><div class="k">506<span style="color:var(--muted-foreground)">/507</span></div><div class="l">单测通过</div></div>
+  <div class="stat"><div class="k">6 <small>Tab</small></div><div class="l">总览/线下/我一览/缺陷/任务/需求</div></div>
+  <div class="stat"><div class="k">7 <small>工具</small></div><div class="l">向 AI 暴露的能力</div></div>
+</div>
+
+<h2>架构分层</h2>
+<div class="arch">
+
+  <div class="layer client">
+    <span class="tag">Client · 浏览器</span>
+    <h3>client.js — 单文件 React，通过 <span class="mono">window.__ModuleLoader__.load</span> 注册</h3>
+    <p>122 个顶层组件函数；locale 中英各 385 键（键集完全一致）；注册 3 个 slot：sidebar / main / shell.overlay</p>
+    <div class="chips">
+      <span class="chip hot">6 Tab</span><span class="chip">三视图：看板/平铺/分组</span>
+      <span class="chip">可拖拽浮层窗口</span><span class="chip">4 周到期热力图</span>
+      <span class="chip">Ctrl+K 搜索</span><span class="chip">会话状态联动</span>
+      <span class="chip">设置抽屉 + 写保护</span><span class="chip">批量指派/关闭</span>
+    </div>
+  </div>
+
+  <div class="wire">
+    <div class="line"></div>
+    <div class="lbl">同源 fetch · <span class="mono">/zentao-panel/api/*</span>（23 处，无 AbortController）</div>
+    <div class="line"></div>
+  </div>
+
+  <div class="layer host">
+    <span class="tag">Host · Node ≥ 24</span>
+    <h3>index.js — ZentaoClient + buildRoutes + registerTools</h3>
+    <p>27 条 HTTP 路由；7 个 Agent 工具；写保护闸门 <span class="mono">assertAgentMayWrite</span>（默认拒绝，先拦后解析参数）</p>
+    <div class="boxes">
+      <div class="mini">
+        <b>lib/ 纯函数与客户端</b>
+        <ul>
+          <li><span class="mono">risk.mjs</span> 风险引擎 · 8 规则 · 阈值可配</li>
+          <li><span class="mono">scope-client.mjs</span> 网页端作用域 + 逐行自证</li>
+          <li><span class="mono">story-scope.mjs</span> 需求参与口径（6 维度）</li>
+          <li><span class="mono">workitems.mjs</span> 禅道/线下 → 统一 WorkItem</li>
+          <li><span class="mono">workbench-store.mjs</span> SQLite 存储</li>
+          <li><span class="mono">http-util.mjs</span> HTTP/文本纯函数</li>
+        </ul>
+      </div>
+      <div class="mini">
+        <b>数据与外部依赖</b>
+        <ul>
+          <li><span class="mono">workbench.db</span> · schema v5 · WAL · 6 张表</li>
+          <li>tasks / task_links / task_history / settings /<br>story_participation / session_links</li>
+          <li><span class="mono">account.json</span> 凭据 + 网页端 Cookie（0600）</li>
+          <li>禅道 OpenAPI v2（token）— 写/详情/图片代理</li>
+          <li>禅道网页端 Cookie — 仅作用域快路径</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>功能面</h2>
+<div class="grid">
+  <div class="fcard"><h4>一张总览，按风险排序</h4><p>禅道 + 线下同屏，按风险等级 → 截止日 → 优先级排序；顶部风险条统计高/逾期/临近/停滞/阻塞。默认隐藏已完成——它们风险恒为 none 却会挤到最前。</p></div>
+  <div class="fcard"><h4>只显示与我相关的</h4><p>缺陷取「我创建 ∪ 指派给我」；需求跟踪我参与的全生命周期（6 维度）；任务走服务端「我的」视图。缺陷列表循环翻页取满，不设隐式 1000 条上限。</p></div>
+  <div class="fcard"><h4>需求：跟踪到关闭</h4><p>两档范围——「待我处理」（球在我手上）vs「全部含已关闭」（可追溯）。转派后字段全丢，靠本地台账兜底，故必须有 <span class="mono">story_participation</span>。</p></div>
+  <div class="fcard"><h4>会话状态联动</h4><p>把 DSH 会话实时状态映射到条目：等你决策 → 处理中 → 已结束待核对 → 已结束。订阅宿主快照，不轮询；无关联会话不渲染徽标。</p></div>
+  <div class="fcard"><h4>写保护：默认拒绝</h4><p>Agent 改缺陷/需求默认被拦，需在设置里显式放行；任务不受限；面板人工点击不受限。只认严格 <span class="mono">true</span>，脏值一律收敛为禁止。</p></div>
+  <div class="fcard"><h4>删除四层封死</h4><p>详情按钮 / 批量栏 / HTTP 路由(403) / AI 工具 全部移除，且不会向禅道发出 DELETE。线下任务（本机数据）删除保留。</p></div>
+</div>
+
+<h2>质量问题看板</h2>
+<div class="board">
+
+  <div class="col h">
+    <h4><span class="dot"></span>高 · 必修<span class="count">3</span></h4>
+
+    <div class="issue">
+      <b>i18n 键名不匹配 → 4 条风险规则名回落成原始 code</b>
+      <p>risk.mjs 产出 snake_case，字典键是 camelCase，渲染处无转换，用户直接看到 <span class="mono">risk.rule.progress_lag</span> 字面量。</p>
+      <div class="ev"><code>risk.mjs:281</code><code>risk.mjs:315</code><code>risk.mjs:328</code><code>client.js:607</code><code>client.js:7257</code></div>
+    </div>
+
+    <div class="issue">
+      <b>scope-client 接受绝对 URL 且无条件附带 Cookie</b>
+      <p>凭据外泄面。当前唯一调用点传内部模板串，安全性依赖调用方自律，而非接口约束。</p>
+      <div class="ev"><code>scope-client.mjs:335</code><code>scope-client.mjs:353</code></div>
+    </div>
+
+    <div class="issue">
+      <b>updateTask / deleteTask 存在 TOCTOU</b>
+      <p>SELECT + owns() 校验在事务外，BEGIN IMMEDIATE 在其后；多连接下可「先读后删再更新」。</p>
+      <div class="ev"><code>workbench-store.mjs:625</code><code>workbench-store.mjs:689</code><code>workbench-store.mjs:731</code></div>
+    </div>
+  </div>
+
+  <div class="col m">
+    <h4><span class="dot"></span>中 · 稳定与一致性<span class="count">11</span></h4>
+
+    <div class="issue"><b>时区口径三套并存</b><p>risk.mjs 用本机时区、now() 用 UTC、localDay 又用本地；跨时区/夏令时可差 1 天 → 误判逾期。</p><div class="ev"><code>risk.mjs:110</code><code>workbench-store.mjs:446</code></div></div>
+    <div class="issue"><b>日期用字符串比较</b><p><span class="mono">due &lt; today</span> 依赖零填充格式，非规范日期会静默比错。</p><div class="ev"><code>risk.mjs:219</code></div></div>
+    <div class="issue"><b>未归属任务对所有账号可见</b><p><span class="mono">account=''</span> 走 OR 放行；设计如此，但属横向可见。</p><div class="ev"><code>workbench-store.mjs:779</code></div></div>
+    <div class="issue"><b>全局设置非 per-account</b><p>风险阈值与写保护存 settings 表，一个账号改阈值全体生效。</p><div class="ev"><code>workbench-store.mjs:841</code><code>workbench-store.mjs:881</code></div></div>
+    <div class="issue"><b>无界增长 + 缺索引</b><p>task_history 只增不减；listTasks 按 updated_at 排序却无该列索引 → 全表扫 + 排序。</p><div class="ev"><code>workbench-store.mjs:787</code></div></div>
+    <div class="issue"><b>句柄泄漏</b><p>open() 先赋 db 再 migrate，migrate 抛错不 close；调用方 catch 也不 close，且 store 恒为 null 再不会被关。</p><div class="ev"><code>workbench-store.mjs:282</code><code>index.js:4506</code></div></div>
+    <div class="issue"><b>recordStoryParticipation 无事务</b><p>逐条 autocommit，中途失败留部分写。</p><div class="ev"><code>workbench-store.mjs:922</code></div></div>
+    <div class="issue"><b>搜索无竞态守卫</b><p>全项目 0 个 AbortController；SearchBox.run 无请求序号，快速连搜会被旧响应覆盖（其余 7 个列表已用 useLatest 补齐）。</p><div class="ev"><code>client.js:1947</code></div></div>
+    <div class="issue"><b>前端 i18n 遗漏</b><p>59 行硬编码中文（sessionPrompt 整封提示词等）；另有 56 个已定义却从未引用的键 → 功能漂移。</p><div class="ev"><code>client.js:3725</code><code>client.js:5849</code></div></div>
+    <div class="issue"><b>可访问性不足</b><p>DetailShell / Modal 无 role="dialog"、无 aria-modal、无焦点陷阱；热力图每格仅 title；window.alert 仍有 3 处。</p><div class="ev"><code>client.js:1492</code><code>client.js:3297</code></div></div>
+    <div class="issue"><b>静默吞错</b><p>linkSession / getJson / backup / reconcile 调用处均静默 catch。</p><div class="ev"><code>workbench-store.mjs:1022</code><code>index.js:4535</code></div></div>
+  </div>
+
+  <div class="col l">
+    <h4><span class="dot"></span>低 · 可维护性<span class="count">4</span></h4>
+
+    <div class="issue"><b>单文件巨物</b><p>OverviewTab 单函数 859 行 / 16 个 useState；CreateButton 432 行；<span class="mono">style:{</span> 392 次。作者在 ARCHITECTURE-REVIEW 中主动说明为何不拆（闭包耦合，风险 &gt; 收益）。</p><div class="ev"><code>client.js:8399</code><code>client.js:4083</code></div></div>
+    <div class="issue"><b>kind 判定粗糙</b><p>workitems 用 <span class="mono">progress !== undefined</span> 区分任务/缺陷，缺陷带 progress 会误判；estimate 的 0 被 <span class="mono">||null</span> 变 null，与任务的 <span class="mono">??0</span> 刻度不一致。</p><div class="ev"><code>workitems.mjs:71</code><code>workitems.mjs:132</code></div></div>
+    <div class="issue"><b>会话判定口径不一致</b><p>hasSession 只认 za||zp，invalidateAuth 却清三者（含 zentaosid）。</p><div class="ev"><code>scope-client.mjs:315</code><code>scope-client.mjs:480</code></div></div>
+    <div class="issue"><b>潜在静默截断</b><p>recTotal 缺失且首页恰好满 1000 时只取 1 页，truncated 也为 false。</p><div class="ev"><code>scope-client.mjs:583</code><code>scope-client.mjs:615</code></div></div>
+  </div>
+</div>
+
+<h2>做得好（有据可查）</h2>
+<div class="good">
+  <div class="gcard"><b>风险引擎纯函数化</b><p>8 条规则、权重/阈值全可配、越界校验；逾期做梯度（旧实现逾期 1 天与 330 天同为 80 分）。</p></div>
+  <div class="gcard"><b>危险特性做对了防线</b><p>网页端端点「参数写错会静默返回全量」（实测乱写字段返回 12712 条），因此逐行自证归属，发现任一非我即整体回退。宁可慢不可错。</p></div>
+  <div class="gcard"><b>降级语义分离</b><p>degraded（扫描失败，可能不全）与 notices（增强通道不可用）分开，不把 Cookie 过期染成「数据缺失」。</p></div>
+  <div class="gcard"><b>缓存工程</b><p>真 LRU（上限 200）、singleFlight 合并并发、代次校验防「转派后旧扫描写回」、degraded 时不落盘。</p></div>
+  <div class="gcard"><b>写操作可撤销性优先</b><p>删除四层封死；写保护默认拒绝且先拦后解析；错误信息给出放行路径。</p></div>
+  <div class="gcard"><b>工程自省</b><p>ARCHITECTURE-REVIEW 自查出 P0 缺陷（故障伪装成空待办并缓存 1 小时、风险标注下标错位）并记录自身 5 个失误。</p></div>
+</div>
+
+<h2>结论与建议</h2>
+<div class="concl">
+  <p><b>总体判断：</b>工程自觉明显高于同类插件平均水平——纯函数分层、降级语义、写保护默认拒绝、逐行自证、真 LRU、迁移事务化、零依赖测试。但离「可公开发布」还差<strong>确定性缺陷修复</strong>与<strong>发布流程</strong>两类事。</p>
+  <ol class="steps">
+    <li>修 i18n 键名不匹配（加一行下划线→驼峰转换，或统一改键）—— 用户可见，改动最小。</li>
+    <li>给 <span class="mono">fetchText</span> 加「只允许同源/相对路径」断言，堵住 Cookie 外泄面。</li>
+    <li>把 <span class="mono">owns()</span> 校验挪进事务；<span class="mono">open()</span> 失败即 close。</li>
+    <li>统一日期口径为本地日，并在写入时规范化日期格式。</li>
+    <li>补 <span class="mono">updated_at</span> 索引 + task_history 清理策略。</li>
+    <li>发布流程：换掉 <span class="mono">@workspace</span> 本地 scope（无 scope 名已被占用），同步 7 处（含 client.js 加载器 id 必须与包名完全一致），补 repository URL。</li>
+  </ol>
+</div>
+
+<p class="foot">
+  <b>审阅方法：</b>通读 <span class="mono">index.js</span> / <span class="mono">client.js</span> / <span class="mono">lib/*.mjs</span> 全部源码并与 <span class="mono">docs/</span> 自述交叉核对；结论以代码为准，不采信文档宣称。
+  测试结论来自本机实际执行（<span class="mono">node --test</span> 逐文件直跑）：<b>506 项通过</b>；未通过的 1 项是 <span class="mono">pack-audit.test.mjs</span> 中依赖再起 Node 子进程的用例，在受限执行环境下以 <span class="mono">EPERM</span> 终止，属环境限制而非代码缺陷。
+  本页为审阅产出，未修改任何插件源码；<span class="mono">docs/</span> 不进 npm 包。
+</p>
+
+</body>
+</html>

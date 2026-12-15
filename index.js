@@ -3878,7 +3878,15 @@ function registerTools(ctx, client, store) {
           key: item.key,
           title: item.title,
           level: item.risk.level,
-          reasons: item.risk.reasons.map((reason) => ({ code: reason.code, text: reason.text, suggestion: reason.suggestion })),
+          // 这里显式列出字段（而不是整个 risk 透传）是为了固定接口面。
+          // `labelKey` 由 `assessRisk` 在构造 reason 时就算好了（见 lib/risk.mjs），
+          // 直接取用即可 —— 不要在这里再调一次 ruleKey，那会出现两处口径。
+          reasons: item.risk.reasons.map((reason) => ({
+            code: reason.code,
+            labelKey: reason.labelKey,
+            text: reason.text,
+            suggestion: reason.suggestion,
+          })),
           due: item.due,
           owner: item.owner,
         }))

@@ -7249,12 +7249,29 @@ window.__ModuleLoader__.load({
       return C.dim
     }
 
+    /**
+     * 取风险规则的 **i18n 字典键名**（`risk.rule.<key>` 里的 `<key>`）。
+     *
+     * 为什么需要这一层：引擎的 `reason.code` 是 snake_case（`due_soon`、
+     * `progress_lag`、`pace_lag`、`long_running`），而字典键是 camelCase。
+     * 直接拼 `risk.rule.${code}` 会查不到键，宿主 locale 在缺键时**显示键名本身**，
+     * 于是界面上出现 `risk.rule.due_soon` 这种字面量。
+     *
+     * 优先用 Host 下发的 `labelKey`（它由 `lib/risk.mjs` 的 `ruleKey()` 算出，
+     * 规则集是封闭的、在那里集中维护）。回落到 `code` 是为了兼容
+     * 旧缓存里没有 `labelKey` 的数据，以及 Host 未升级时的混跑状态。
+     */
+    function ruleLabelKey(reason) {
+      const key = String(reason?.labelKey ?? '').trim()
+      return key !== '' ? key : String(reason?.code ?? '')
+    }
+
     /** 风险徽章：高红 / 中橙 / 低灰，title 浮层列原因。 */
     function RiskBadge({ level, reasons, t }) {
       if (!level || level === 'none') return null
       const color = riskColor(level)
       const text = level === 'high' ? t('risk.high') : level === 'medium' ? t('risk.medium') : t('risk.low')
-      const hint = (reasons ?? []).map((reason) => `${t(`risk.rule.${reason.code}`)}：${reason.text}`).join('\n')
+      const hint = (reasons ?? []).map((reason) => `${t(`risk.rule.${ruleLabelKey(reason)}`)}：${reason.text}`).join('\n')
       return h(Badge, { color }, h('span', { title: hint || undefined, style: { cursor: 'help' } }, `[${text}]`))
     }
 
@@ -7672,7 +7689,7 @@ window.__ModuleLoader__.load({
                   h(
                     'div',
                     { key: index, style: { padding: '6px 8px', borderRadius: 8, border: `1px solid ${C.line}`, background: C.layer1 } },
-                    h('span', { style: { fontWeight: 600, color: riskColor(reason.level) } }, `${t(`risk.rule.${reason.code}`)}：`),
+                    h('span', { style: { fontWeight: 600, color: riskColor(reason.level) } }, `${t(`risk.rule.${ruleLabelKey(reason)}`)}：`),
                     h('span', { style: { color: C.text } }, reason.text),
                     reason.suggestion ? h('div', { style: { color: C.dim, marginTop: 2 } }, `→ ${reason.suggestion}`) : null,
                   ),

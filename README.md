@@ -217,7 +217,7 @@ Bug 类型 → 严重程度 → 优先级 → 指派给 → Bug 标题 → 重�
 dsh plugin --profile web add link:/path/to/this/repo
 
 # 方式二：从打包好的 tgz
-dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.2.tgz
+dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.3.tgz
 
 # 确认插件层已生效
 dsh --profile web --dump-config

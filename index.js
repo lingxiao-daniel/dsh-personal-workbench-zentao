@@ -3999,6 +3999,30 @@ function buildRoutes(client, ctx, store) {
       }
       writeJson(res, 200, result)
     } catch (error) {
+      /*
+       * `store` 为 null 时，任何 `store.xxx()` 都会抛
+       * `Cannot read properties of null (reading 'xxx')` —— 信息量为零，
+       * 既看不出是"工作台存储没打开"还是代码 bug，也不知道该怎么办。
+       *
+       * 这个 null 是有来由的：`apply()` 里 `new WorkbenchStore(...).open()` 失败时
+       * 只 console.warn 后继续（设计上"打开失败只影响工作台"），于是 store 恒为 null。
+       * 最常见的两个原因：
+       *   - 数据库 schema 比插件代码新（装了旧版插件、库已被新版升级过）
+       *   - 数据目录不可写 / 文件被占用
+       *
+       * 这里把它换成一条能指向原因的报错。排查一次这种事要翻日志才找得到，
+       * 让错误信息自己说清楚，比留一行 TypeError 值得多。
+       */
+      const isNullStore = error instanceof TypeError && /Cannot read properties of null/.test(String(error.message))
+      if (isNullStore && store === null) {
+        writeJson(res, 503, {
+          error:
+            '个人工作台的本地存储未能打开，线下任务与风险配置暂不可用。' +
+            '常见原因：插件版本与本地数据库不一致（数据库 schema 比插件新），或数据目录不可写。' +
+            '请查看 DSH 日志里的「SQLite 初始化失败」一行以确认具体原因。',
+        })
+        return
+      }
       // 业务错误可以自带 status（如 401 未登录、400 参数不全），默认按网关错误处理。
       const status = Number(error?.status) || 502
       writeJson(res, status, { error: error instanceof Error ? error.message : String(error) })
@@ -4513,7 +4537,25 @@ export function apply(ctx, config) {
   try {
     workbenchStore = new WorkbenchStore(workbenchDb).open()
   } catch (failure) {
-    console.warn('[personal-workbench] SQLite 初始化失败，个人工作台不可用：', failure instanceof Error ? failure.message : failure)
+    /*
+     * ⚠️ 这条日志是排查此类问题的**唯一线索**，所以要说清"是什么 + 怎么办"，
+     * 而不是只有一句"初始化失败"。
+     *
+     * 实际踩过的坑：插件装的是旧版（`SCHEMA_VERSION = 5`）而本地库已被新版
+     * 迁移到 v6，于是每次启动都在这里失败、store 恒为 null，界面表现为
+     * 列表加载失败（底层是 `Cannot read properties of null`）。
+     * 光看日志那句"SQLite 初始化失败"完全推不出是版本错位。
+     */
+    const why = failure instanceof Error ? failure.message : String(failure)
+    const versionClash = /数据库版本 \d+ 高于插件支持的/.test(why)
+    console.warn(
+      `[personal-workbench] SQLite 初始化失败，个人工作台（线下任务 / 风险配置）不可用：${why}`,
+      versionClash
+        ? '\n  ⚠️ 这是版本错位：本地库比插件新。通常是插件装的是旧副本而库被新版升级过。' +
+          '\n     处理：确认 profile 里的插件与源码一致（本机应为 junction 直读源码），然后重启 DSH。' +
+          '\n     不要降级数据库 —— 那会丢掉新版本写入的线下任务。'
+        : `\n     数据目录：${dataDir}（检查可写性与文件占用）`,
+    )
   }
   // 必须先建 workbenchStore 再建 client：需求参与台账要写进 workbench.db，
   // 顺序颠倒会让 client 拿不到台账（参与记录静默丢失，"转派后仍能跟踪"就失效了）。

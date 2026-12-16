@@ -985,6 +985,32 @@ POST /user-login.html          → md5(md5(password) + verifyRand)，keepLogin=1
 > 另外 profile 里的文件曾是 pnpm store 的**硬链接**，就地覆盖会污染 store；
 > 要先**删除**再写入（删硬链接不破坏 store，因为那边 `nlink>1`）。
 > 现已改为 **junction 直读源码**，改完只需重启。
+>
+> ⚠️ **但不要假设 junction 一定还在**（2026-12-16 实际踩坑）：
+> 12-11 那次安装把 profile 装成了**实体拷贝**而非 junction
+> （profile 的 `package.json` 写的是 `file:E:/works/DSH/demo/personal-workbench`，
+> 而 pnpm 的 `file:` 协议默认是拷贝），此后源码改动**再没同步过去**。
+>
+> 后果不是"改动没生效"这么简单，而是一次**版本错位故障**：
+> - 新代码把本地库迁到 `SCHEMA_VERSION` 6，旧副本仍只支持到 5
+> - 旧代码打开新库 → `数据库版本 6 高于插件支持的 5` → `open()` 抛错
+> - `apply()` 里只 `console.warn` 后继续 → `workbenchStore` 恒为 null
+> - 界面表现为列表加载失败，底层是 `Cannot read properties of null (reading 'getRiskConfig')`
+>
+> **排查要点**：光看"进程启动时间晚于文件修改时间"会误判成"代码已加载"。
+> 必须**同时**核实 profile 的指向：
+> ```powershell
+> (Get-Item "$env:USERPROFILE\.dsh\profiles\<profile>\node_modules\@workspace\dsh-personal-workbench").LinkType
+> # 期望 'Junction'；为空说明是实体拷贝，源码改动不会生效
+> ```
+> 修复：删掉副本，用 `New-Item -ItemType Junction` 重建（见 `docs/DESIGN-NOTES.md` 本节）。
+>
+> 另：库比插件新时**不要降级数据库**——那会丢掉新版本写入的线下任务。
+> 正确做法是让插件代码追上（装新版 / 恢复 junction）。
+>
+> 顺带加固了两处可观测性，避免同类问题再次"只能翻日志"：
+> - `apply()` 的失败日志现在区分"版本错位"与"其它原因"，前者直接给出处理指引
+> - 路由捕获到"空 store 上的属性访问"时返回 503 + 可操作说明，不再透出裸 TypeError
 
 ### 已完成条目不该显示「已逾期」
 

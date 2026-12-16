@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-536%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-542%20passing-brightgreen.svg)
 
 **Why it exists**: Zentao's "my todo" only covers work that lives inside Zentao.
 Real work also includes things that never enter it — waiting on someone's reply,
@@ -367,7 +367,7 @@ Want to contribute, or modify it yourself? Read these two documents first:
 Run the tests:
 
 ```bash
-npm test              # 536 unit tests (node:test, zero third-party dependencies)
+npm test              # 542 unit tests (node:test, zero third-party dependencies)
 ```
 
 ---

@@ -1935,6 +1935,16 @@ window.__ModuleLoader__.load({
       const [open, setOpen] = useState(false)
       const inputRef = useRef(null)
       const boxRef = useRef(null)
+      /**
+       * 竞态守卫。**搜索这里尤其需要**：实测单次搜索就要 17–61 秒
+       * （慢在禅道服务端的全文检索，不是本插件），耗时极差有 40 秒以上。
+       *
+       * 没有它时：用户搜「测试」（61 秒才回），等不及又搜「登录」（17 秒就回），
+       * 界面先显示「登录」的结果，随后**被迟到的「测试」结果覆盖** ——
+       * 用户看到的与刚输入的完全不符，且没有任何提示。
+       * 这不是"快速连搜才触发"的边界情况，而是必然发生。
+       */
+      const latest = useLatest()
 
       // Ctrl+K 聚焦搜索框（面板可见时生效）。
       useEffect(() => {
@@ -1964,12 +1974,17 @@ window.__ModuleLoader__.load({
           setState({ kind: 'idle' })
           return
         }
+        // ⚠️ isCurrent 必须在 await **之前**取。放后面拿到的是自增后的序号，永远不相等。
+        const isCurrent = latest()
         setState({ kind: 'loading' })
         setOpen(true)
         try {
           const body = await api(`/search?keyword=${encodeURIComponent(needle)}&limit=6`)
+          // 已有更新的搜索发出 → 丢弃本次结果，避免旧响应覆盖新结果。
+          if (!isCurrent()) return
           setState({ kind: 'ready', ...body })
         } catch (error) {
+          if (!isCurrent()) return
           setState({ kind: 'error', message: error instanceof Error ? error.message : String(error) })
         }
       }, [keyword])

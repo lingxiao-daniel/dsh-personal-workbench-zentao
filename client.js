@@ -258,6 +258,8 @@ window.__ModuleLoader__.load({
       'chart.more': '多',
       'chart.status': '状态分布',
       'chart.filterDay': '点击只看当天到期',
+      'chart.dueCount': '个到期',
+      'chart.selected': '已选中',
       'chart.dayFilter': '只看 {date} 到期',
       'chart.overdueHidden': '逾期 {n} 项不在此范围',
       // 热力图翻页（一次 4 周）。
@@ -664,6 +666,8 @@ window.__ModuleLoader__.load({
       'chart.more': 'More',
       'chart.status': 'Status distribution',
       'chart.filterDay': 'Click to filter by this day',
+      'chart.dueCount': 'due',
+      'chart.selected': 'selected',
       'chart.dayFilter': 'Only {date}',
       'chart.overdueHidden': '{n} overdue outside this range',
       // Heatmap paging (4 weeks per step).
@@ -1501,6 +1505,8 @@ window.__ModuleLoader__.load({
         // 遮罩：点空白处关闭；z-index 38 让「编辑/写操作」弹窗（Modal 40）仍浮在详情之上。
         'div',
         {
+          // 遮罩对读屏隐藏：只是视觉背景，不承载信息。
+          role: 'presentation',
           style: {
             position: 'fixed',
             inset: 0,
@@ -1517,6 +1523,14 @@ window.__ModuleLoader__.load({
         h(
           'div',
           {
+            /*
+             * 无障碍语义：详情页也是一个模态对话框（它同样遮挡背景、支持 Esc 关闭）。
+             * `aria-label` 取标题文本；本项目所有 DetailShell 调用点传的都是字符串
+             * （模板串或 t()），所以不必做节点归一化。
+             */
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': title,
             onClick: (event) => event.stopPropagation(),
             className: 'zt-scroll',
             style: {
@@ -3305,6 +3319,9 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         {
+          // 遮罩层对读屏软件隐藏：它只是视觉背景，不承载信息。
+          // `presentation` 不给它任何语义角色，避免被当成一个空的可读区域。
+          role: 'presentation',
           style: {
             position: 'fixed',
             inset: 0,
@@ -3320,6 +3337,19 @@ window.__ModuleLoader__.load({
         h(
           'div',
           {
+            /*
+             * 无障碍语义：这是个模态对话框。
+             * - `role="dialog"` 让读屏软件把它识别为对话框而不是普通容器；
+             * - `aria-modal="true"` 告诉辅助技术"背景内容当前不可交互"；
+             * - `aria-label` 用标题作为可访问名 —— 没有它，读屏只会念出
+             *   一个无名对话框，用户不知道弹的是什么。
+             *
+             * 不自己实现焦点陷阱：DSH 宿主已有统一的模态处理，
+             * 重复实现容易与宿主行为打架（两套 keydown 抢焦点）。
+             */
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-label': title,
             onClick: (event) => event.stopPropagation(),
             style: {
               width: 460,
@@ -8239,7 +8269,13 @@ window.__ModuleLoader__.load({
                     'data-today': day.iso === todayStr ? '1' : undefined,
                     'data-sel': selectedDay === day.iso ? '1' : undefined,
                     title: `${day.iso}：${day.hits.length} 个到期${day.hits.length ? '\n' + day.hits.map((x) => x.title).join('\n') : ''}\n${t('chart.filterDay')}`,
-                    onClick: () => onPickDay(selectedDay === day.iso ? '' : day.iso),
+                    /*
+                     * `title` 只对鼠标悬停有效——键盘 Tab 到、或触屏点按都不会显示它，
+                     * 读屏软件也不保证念 title。所以再给一个 `aria-label`：
+                     * 用同样的信息但压成一行（读屏不需要换行分隔的多行文本）。
+                     * 纯语义属性，不影响这个已校准的盒模型。
+                     */
+                    'aria-label': `${day.iso}：${day.hits.length} ${t('chart.dueCount')}${selectedDay === day.iso ? `，${t('chart.selected')}` : ''}`,                    onClick: () => onPickDay(selectedDay === day.iso ? '' : day.iso),
                     style: {
                       position: 'relative',
                       width: '100%',

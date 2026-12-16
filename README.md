@@ -5,7 +5,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A524-brightgreen.svg)
-![Tests](https://img.shields.io/badge/tests-515%20passing-brightgreen.svg)
+![Tests](https://img.shields.io/badge/tests-524%20passing-brightgreen.svg)
 
 **为什么需要它**：禅道的"我的待办"只覆盖禅道内部的工作流，而实际工作里
 还有"等别人回复""写文档""准备发布"这类不进禅道的事。这个插件把两者放在一起排优先级，
@@ -340,7 +340,7 @@ dsh plugin --profile web remove @workspace/dsh-personal-workbench
 快速跑测试：
 
 ```bash
-npm test              # 515 项单元测试（node:test，零第三方依赖）
+npm test              # 524 项单元测试（node:test，零第三方依赖）
 ```
 
 ---

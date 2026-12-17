@@ -1137,3 +1137,46 @@ for (const handle of [UI_SESSION?.sessionStatus, SESSIONS?.list]) { ... }
 
 回归测试：`test/inject-safety.test.mjs`（4 项，含"断言前必须先剔除注释"的教训——
 修复注释里引用了旧写法，不剔除会把说明文字当成违规代码）。
+### 「转为会话」失败：工作区标识有两套，`id` ≠ `workspaceId`
+
+**实测故障（2026-12-17，DSH 0.3.0-rc.3）**：点「创建会话」只提示
+「当前环境无法新建会话，已把上下文复制到剪贴板」，看起来像环境不支持，
+实际是**传错了字段**。
+
+**机制**：DSH 有两套工作区数据源，字段不同——
+
+| 来源 | 类型 | 标识字段 |
+|---|---|---|
+| Host `ctx.workspaceRegistry.list()` | Cordis 服务 | **只有 `id`**（`constructor(host, id, record)`，无 `workspaceId`） |
+| 客户端 `workspaces` 服务（`WorkspaceController`） | RPC 投影的 model | items 上有 **`workspaceId`** |
+
+而 `uiWorkspace.startSession()` / `connectWorkspace()` 匹配工作区时用的是后者：
+
+```js
+connectBlank(workspaceId, reuse) {
+  const workspace = this.workspaces.list.getSnapshot().items.find(
+    item => item.workspaceId === workspaceId      // ← 要 workspaceId
+  )
+  if (workspace === undefined) throw new Error(`unknown workspace ${workspaceId}`)
+```
+
+我的 `/workspaces` 路由走的是 **Host registry**，只返回 `id`；前端把它传给
+`startSession` → find 匹配不到 → 抛 `unknown workspace <id>` → 被 catch 吞掉
+→ 降级成"已复制到剪贴板"。**症状与真因差了十万八千里。**
+
+**修法**：
+1. 客户端**优先从 `workspaces` 服务**取列表（`readServiceChild(WORKSPACES, 'list')`
+   → `getSnapshot().items`，那里的 item 带 `workspaceId`），Host 路由作回落；
+2. Host 的 `listWorkspaces` 与 POST 响应都补 `workspaceId` 字段
+   （`String(workspace.workspaceId ?? workspace.id)`，老版本回落 id 不炸）；
+3. 三处 `setSelected` 全部改用 `workspaceId`。
+
+**顺带发现的一个老坑**：`WORKSPACES` 变量一直声明着但**从未赋值**
+（`let WORKSPACES = null` 之后再没写过），所以任何
+`readServiceChild(WORKSPACES, ...)` 恒返回 null。现在真正接线了，
+测试里也加了一条断言防止再次退化成"声明了但没接线"。
+
+> 教训：**服务名相似 ≠ 同一份数据**。`workspaceRegistry`（Host）与
+> `workspaces`（客户端 RPC 投影）名字像、概念同源，但字段集不同。
+> 传错字段时的报错被 catch 吞掉后，只会剩下一个含糊的降级提示。
+> 遇到"环境不支持"这类提示时，先怀疑自己传错了参数。

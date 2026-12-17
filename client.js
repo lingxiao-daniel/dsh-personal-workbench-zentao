@@ -3933,11 +3933,37 @@ window.__ModuleLoader__.load({
             if (!alive) return
             const root = String(config?.baseUrl ?? '').replace(/\/api\.php\/v2\/?$/, '')
             setPrompt(sessionPrompt(kind, item, root))
-            const items = Array.isArray(listed?.workspaces) ? listed.workspaces : []
+            /**
+             * 工作区列表：**优先读客户端 `workspaces` 服务**，回落到 Host 路由。
+             *
+             * 为什么优先：Host 的 `workspaceRegistry` 实体只有 `id`，没有 `workspaceId`；
+             * 而 `uiWorkspace.startSession()` 按 `workspaceId` 匹配。用 id 会抛
+             * `unknown workspace`，表现为"无法新建会话"。
+             * 客户端服务的 items 才有 workspaceId，所以从这里取。
+             */
+            const fromService = (() => {
+              const handle = readServiceChild(WORKSPACES, 'list')
+              const snap = handle && typeof handle.getSnapshot === 'function' ? handle.getSnapshot() : null
+              const rows = Array.isArray(snap?.items) ? snap.items : []
+              return rows.map((w) => ({
+                id: String(w.workspaceId ?? ''),
+                workspaceId: String(w.workspaceId ?? ''),
+                title: String(w.title ?? ''),
+                path: String(w.path ?? ''),
+                missing: false,
+              })).filter((w) => w.id !== '')
+            })()
+            const items = fromService.length > 0
+              ? fromService
+              : (Array.isArray(listed?.workspaces) ? listed.workspaces : [])
             setWorkspaces(items)
             const remembered = items.find((entry) => entry.id === VIEW.sessionWorkspace && entry.missing !== true)
             const pick = remembered ?? items.find((entry) => entry.missing !== true) ?? items[0]
-            setSelected(pick ? pick.id : '')
+            // ⚠️ 选中值必须是 **workspaceId**，不是 Host registry 的 id：
+            // DSH 的 uiWorkspace.startSession() / connectWorkspace() 按
+            // `items.find(item => item.workspaceId === x)` 匹配，传 id 会抛
+            // `unknown workspace <id>`，被 catch 后降级成"无法新建会话"。
+            setSelected(pick ? String(pick.workspaceId ?? pick.id) : '')
             setPhase('ready')
           } catch (problem) {
             if (!alive) return
@@ -3966,7 +3992,8 @@ window.__ModuleLoader__.load({
           const entry = created?.workspace
           if (!entry || !entry.id) throw new Error(t('session.createFailed'))
           setWorkspaces((previous) => [entry].concat(previous.filter((old) => old.id !== entry.id)))
-          setSelected(entry.id)
+          // 新建成的工作区同样要选 workspaceId（见上方说明）。
+          setSelected(String(entry.workspaceId ?? entry.id))
         } catch (problem) {
           setError(problem instanceof Error ? problem.message : String(problem))
         }
@@ -4085,7 +4112,8 @@ window.__ModuleLoader__.load({
                         type: 'button',
                         onClick: () => {
                           if (entry.missing === true) return
-                          setSelected(entry.id)
+                          // 传 workspaceId（DSH 服务的匹配键），不是 id。
+                          setSelected(String(entry.workspaceId ?? entry.id))
                         },
                         style: {
                           display: 'flex',
@@ -9445,6 +9473,19 @@ window.__ModuleLoader__.load({
         UI_WORKSPACE = lookupService('uiWorkspace')
         SESSIONS = lookupService('sessions')
         UI_SESSION = lookupService('uiSession')
+        /**
+         * 客户端的 `workspaces` 服务（`WorkspaceController`）。
+         *
+         * ⚠️ 它**不同于 Host 的 `ctx.workspaceRegistry`**：
+         *   - `workspaceRegistry.list()` 返回的实体只有 `id`（`constructor(host, id, record)`）
+         *   - 这个客户端服务的 `list` 是经 RPC 投影的 model，items 上带 **`workspaceId`**
+         *
+         * 而 `uiWorkspace.startSession()` / `connectWorkspace()` 匹配工作区时用的是
+         * `items.find(item => item.workspaceId === x)`。所以「转为会话」必须用
+         * 这个服务的 workspaceId，拿 Host registry 的 id 会抛
+         * `unknown workspace <id>` —— 症状就是"当前环境无法新建会话"。
+         */
+        WORKSPACES = lookupService('workspaces')
 
         ctx.effect(() => {
           const disposers = [

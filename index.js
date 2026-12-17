@@ -3925,6 +3925,16 @@ function registerTools(ctx, client, store) {
 /**
  * 列出 DSH 的工作区，供「转为会话」选择目录。
  * 只读 registry 的内存投影；status() 会探测目录存在性，缺失的标 missing 让前端置灰。
+ *
+ * ⚠️ `id` 与 `workspaceId` 是**两个不同字段**，必须都返回：
+ *   - `id`          registry 记录 id，用于我自己的 /workspaces/{id} 之类
+ *   - `workspaceId` DSH 客户端服务 `uiWorkspace.startSession()` / `connectWorkspace()`
+ *                   匹配工作区时用的字段（`items.find(item => item.workspaceId === x)`）
+ *
+ * 只返回 id 会造成一个很难看的失败：前端把 id 传给 startSession，
+ * find 匹配不到 → 抛 `unknown workspace <id>` → 被 catch 吞掉 →
+ * 界面只显示「当前环境无法新建会话，已把上下文复制到剪贴板」。
+ * 症状像是"环境不支持"，实际只是传错了字段。
  */
 async function listWorkspaces(ctx) {
   const registry = ctx?.workspaceRegistry
@@ -3941,6 +3951,8 @@ async function listWorkspaces(ctx) {
     }
     workspaces.push({
       id: String(workspace.id),
+      // DSH 客户端服务按这个字段匹配工作区；取不到时回落到 id（老版本可能没有）。
+      workspaceId: String(workspace.workspaceId ?? workspace.id),
       title: String(workspace.title ?? ''),
       path: String(workspace.path ?? ''),
       missing,
@@ -4158,6 +4170,8 @@ function buildRoutes(client, ctx, store) {
         return {
           workspace: {
             id: String(workspace.id),
+            // 与 listWorkspaces 同理：客户端服务按 workspaceId 匹配工作区。
+            workspaceId: String(workspace.workspaceId ?? workspace.id),
             title: String(workspace.title ?? ''),
             path: String(workspace.path ?? ''),
             missing: false,

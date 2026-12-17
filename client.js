@@ -76,6 +76,7 @@ window.__ModuleLoader__.load({
       'session.copied': '当前环境无法新建会话，已把上下文复制到剪贴板。',
       'session.noPicker': '这个环境不支持选择目录',
       'session.createFailed': '创建工作区失败',
+      'session.noService': '宿主没有提供新建会话的服务',
       // 会话状态联动（P1-3）。文案对齐 DSH 自己的会话状态语义。
       'live.ask': '等你决策',
       'live.ask.approval': '等你审批',
@@ -484,6 +485,7 @@ window.__ModuleLoader__.load({
       'session.copied': 'Session creation is unavailable here; the context was copied to your clipboard.',
       'session.noPicker': 'Choosing a folder is not supported here',
       'session.createFailed': 'Could not create the workspace',
+      'session.noService': 'The host does not provide session creation',
       // Session-state linkage (P1-3). Wording mirrors DSH's own session-state semantics.
       'live.ask': 'Waiting on you',
       'live.ask.approval': 'Approval needed',
@@ -2291,10 +2293,42 @@ window.__ModuleLoader__.load({
      */
     function lookupService(name) {
       try {
-        return HOST_CTX?.get?.(name) ?? null
+        // `ctx.get(name)` 默认 strict=true：**提供该服务的 fiber 还没进入 ACTIVE
+        // 状态时一律返回 undefined**。而本插件在 apply 时取一次句柄，那一刻
+        // uiWorkspace 这类注射依赖很多的服务很可能还在 pending，于是取到 null
+        // 并被永久缓存 —— 症状就是"当前环境无法新建会话"，且永远好不了。
+        //
+        // 所以这里加一次非 strict 兜底：服务实例已经 provide 出来就用它，
+        // 不再因为"激活时序"被判为不存在。
+        const strict = HOST_CTX?.get?.(name)
+        if (strict !== undefined && strict !== null) return strict
+        return HOST_CTX?.get?.(name, false) ?? null
       } catch {
         return null
       }
+    }
+
+    /**
+     * 重新解析全部宿主服务句柄。
+     *
+     * ⚠️ **不能只在 apply 里取一次。** 它依赖别的插件先激活，而激活顺序由
+     * 宿主的插件图决定 —— 取早了就是 null，且永久失效。所以凡是"要用之前"
+     * 都再绑一次：弹窗打开时、点「创建会话」时。
+     */
+    function bindServiceHandles() {
+      UI_WORKSPACE = lookupService('uiWorkspace')
+      SESSIONS = lookupService('sessions')
+      UI_SESSION = lookupService('uiSession')
+      WORKSPACES = lookupService('workspaces')
+    }
+
+    /** 服务句柄状态的一行摘要，用于把失败原因**显示给用户**而不是只写日志。 */
+    function describeServiceHandles() {
+      const flag = (value) => (value === null || value === undefined ? '缺失' : '就绪')
+      return 'uiWorkspace=' + flag(UI_WORKSPACE)
+        + ' workspaces=' + flag(WORKSPACES)
+        + ' sessions=' + flag(SESSIONS)
+        + ' uiSession=' + flag(UI_SESSION)
     }
 
     /** 状态优先级：数据本身还是渲染用（越小越靠前）。 */
@@ -3933,6 +3967,9 @@ window.__ModuleLoader__.load({
             if (!alive) return
             const root = String(config?.baseUrl ?? '').replace(/\/api\.php\/v2\/?$/, '')
             setPrompt(sessionPrompt(kind, item, root))
+            // 弹窗打开时重新解析服务：apply 那一刻宿主插件图可能还没把
+            // uiWorkspace 推成 ACTIVE，早取的句柄是 null 且不会自愈。
+            bindServiceHandles()
             /**
              * 工作区列表：**优先读客户端 `workspaces` 服务**，回落到 Host 路由。
              *
@@ -4010,8 +4047,12 @@ window.__ModuleLoader__.load({
         setBusy(true)
         void (async () => {
           try {
+            // 点「创建会话」时再绑一次：用户可能在弹窗里停留很久，
+            // 而 apply 时的句柄可能是在宿主插件图未就绪时取的 null。
+            bindServiceHandles()
             if (UI_WORKSPACE === null || typeof UI_WORKSPACE.startSession !== 'function') {
-              throw new Error('ui-workspace-unavailable')
+              // ⚠️ 不吞：把"是哪个服务缺失"直接显示出来。
+              throw new Error(t('session.noService') + '（' + describeServiceHandles() + '）')
             }
             if (selected !== '') VIEW.sessionWorkspace = selected
 
@@ -4031,12 +4072,16 @@ window.__ModuleLoader__.load({
             // 而不是报错。
             let sessionId = ''
             if (selected !== '' && typeof UI_WORKSPACE.connectWorkspace === 'function') {
-              try {
-                sessionId = String((await UI_WORKSPACE.connectWorkspace(selected)) ?? '')
-              } catch {
-                // 连接失败不阻断创建：退回纯 startSession，追踪能力降级。
-                sessionId = ''
-              }
+              // ⚠️ 这里**不能吞错**。
+              //
+              // 原先 catch 掉 connectWorkspace 的错误再退回 startSession，看似
+              // "降级"，实际是双重静默：startSession 返回 void，它内部把失败
+              // 吞成 `console.warn('new session failed:')` —— 既不抛给调用方，
+              // 也不进 DSH 日志文件。结果就是"点「创建会话」什么都不发生，
+              // 也没有任何提示"，比报错还难查。
+              //
+              // 所以让错误照实往上抛，由外层 catch 显示给用户。
+              sessionId = String((await UI_WORKSPACE.connectWorkspace(selected)) ?? '')
             }
 
             UI_WORKSPACE.startSession(selected === '' ? undefined : selected, { prompt: text, whenDraftExists: 'append' })
@@ -4063,10 +4108,14 @@ window.__ModuleLoader__.load({
             }
             onClose()
           } catch (problem) {
+            // ⚠️ 这里原先**吞掉真因**，只显示一句"已复制到剪贴板"，用户和
+            // 维护者都看不到到底哪一步失败（工作区标识？服务缺失？宿主拒绝？）。
+            // 改为：原始消息照实显示，剪贴板兜底文案降级成补充提示。
+            console.error('[PW] 创建会话失败:', problem)
             void copyText(text)
-            setHint(t('session.copied'))
             const message = problem instanceof Error ? problem.message : String(problem)
-            setError(message === 'ui-workspace-unavailable' ? '' : message)
+            setError(message)
+            setHint(t('session.copied'))
           } finally {
             setBusy(false)
           }
@@ -9470,9 +9519,6 @@ window.__ModuleLoader__.load({
         // 会话联动（P1-3）所需的宿主服务。全部是"取得到就增强、取不到就降级"，
         // 所以**刻意不写进 inject**：本面板必须能在没有会话控制器的精简宿主里照常工作。
         HOST_CTX = ctx
-        UI_WORKSPACE = lookupService('uiWorkspace')
-        SESSIONS = lookupService('sessions')
-        UI_SESSION = lookupService('uiSession')
         /**
          * 客户端的 `workspaces` 服务（`WorkspaceController`）。
          *
@@ -9485,7 +9531,7 @@ window.__ModuleLoader__.load({
          * 这个服务的 workspaceId，拿 Host registry 的 id 会抛
          * `unknown workspace <id>` —— 症状就是"当前环境无法新建会话"。
          */
-        WORKSPACES = lookupService('workspaces')
+        bindServiceHandles()
 
         ctx.effect(() => {
           const disposers = [

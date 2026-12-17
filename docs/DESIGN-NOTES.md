@@ -1083,3 +1083,57 @@ POST /user-login.html          → md5(md5(password) + verifyRand)，keepLogin=1
 - **包内相对链接**：`docs/` 不进包，所以 README 里 `](./docs/xxx.md)` 在包内是坏链。
   已在 `pack:check` 里加规则，README 改用 GitHub 绝对 URL。
 
+
+### DSH 0.3.0 起：访问宿主服务子属性必须防 inject 拒绝
+
+**实测故障（2026-12-17，升级到 0.3.0-rc.3 后）**：面板白屏，日志：
+
+```
+Error: cannot get property "uiSession.sessionStatus" without inject
+[renderer.client] slot.crashed {"slot":"main","plugin":"Nv","abdicated":true}
+```
+
+**机制**（cordis `createTraceable` 的 get 陷阱，`cordis/lib/index.js` 约 L136）：
+
+```js
+if (tracker.associate && useSite.reflect.props[`${tracker.associate}.${prop}`])
+  return Reflect.get(ctx, `${tracker.associate}.${prop}`, ...)
+```
+
+服务对象声明了 `associate`（`uiSession` 就是）时，读它上面**任意属性**会被重定向成
+对复合属性 `uiSession.<prop>` 的访问；而复合属性**必须在插件的 inject 里声明过**，
+否则抛 `cannot get property "..." without inject`（抛出点 L1114，判定 L1093）。
+
+**为什么不能把 uiSession 写进 inject**：会话联动是**增强**能力。写进 inject 意味着
+「宿主没装 uiSession 插件时本面板整个不激活」，这与"精简宿主下面板照常可用"的设计冲突。
+官方 `practices.md` 的指引是「把可选服务放进 inject 或 ctx.inject，让插件在缺依赖的
+profile 里保持 inactive 而不是抛错」——我们选择了另一条等价的稳妥路径：
+**运行时取、失败降级**。
+
+**修法**：新增 `readServiceChild(service, name)`，内部 try 兜住代理抛错，
+所有子属性访问统一走它：
+
+```js
+// ✗ 会抛：属性访问被重定向成未声明的复合属性
+const statuses = UI_SESSION?.sessionStatus?.getSnapshot?.()
+// ✓ 安全：内部 try，拒绝时返回 null
+const handle = readServiceChild(UI_SESSION, 'sessionStatus')
+```
+
+**原本的崩溃点是 `useEffect` 顶层那行**（不在 try 内）：
+
+```js
+// ✗ 一抛错，React 卸载组件树 → 整个 main slot 崩
+for (const handle of [UI_SESSION?.sessionStatus, SESSIONS?.list]) { ... }
+```
+
+`ctx.get(name)` 本身是安全的（经 `ctx.reflect.get`，未声明时返回 undefined），
+**危险的是拿到服务对象后的属性读取**。
+
+> ⚠️ 排查提示：`engines.dsh` 不含当前版本时，`list_bundles` 会给出
+> `error: { code: "incompatible-version" }` 且 `rows: []`。本次故障**没有**这些字段
+> （`enabled: true`、`rows` 完好），所以**不是版本拒绝**，而是运行时错误——
+> 两者要分开判断，否则会误去改 engines 而修错地方。
+
+回归测试：`test/inject-safety.test.mjs`（4 项，含"断言前必须先剔除注释"的教训——
+修复注释里引用了旧写法，不剔除会把说明文字当成违规代码）。

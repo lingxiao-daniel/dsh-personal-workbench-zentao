@@ -2438,12 +2438,23 @@ window.__ModuleLoader__.load({
       const empty = { statuses: null, byId: null, archivedIds: null, available: false }
       if (UI_SESSION === null && SESSIONS === null) return empty
       try {
-        const statuses = UI_SESSION?.sessionStatus?.getSnapshot?.() ?? null
-        const list = SESSIONS?.list?.getSnapshot?.() ?? null
+        // 全部走 readServiceChild：服务对象是 cordis 的 traceable 代理，
+        // 直接取属性可能被重定向成「未在 inject 声明的复合属性」而抛错。
+        // 这层 try 是第二道保险（readServiceChild 内部已兜）。
+        const statusHandle = readServiceChild(UI_SESSION, 'sessionStatus')
+        const statuses = statusHandle && typeof statusHandle.getSnapshot === 'function'
+          ? statusHandle.getSnapshot()
+          : null
+        const listHandle = readServiceChild(SESSIONS, 'list')
+        const list = listHandle && typeof listHandle.getSnapshot === 'function' ? listHandle.getSnapshot() : null
         // 归档集：DSH 把它放在工作区视图的 rowState 里（`archivedSessionIds`），
         // 不是 sessions 服务上的字段。取不到就是空集（不归档任何会话），
         // 后果仅仅是归档中的会话显示成"已结束"，不影响正确性。
-        const archivedIds = WORKSPACES?.sessionRowState?.getSnapshot?.()?.archivedSessionIds ?? null
+        // 注：WORKSPACES 目前恒为 null（未接线），此处保留结构以便将来接入。
+        const rowState = readServiceChild(WORKSPACES, 'sessionRowState')
+        const archivedIds = rowState && typeof rowState.getSnapshot === 'function'
+          ? (rowState.getSnapshot()?.archivedSessionIds ?? null)
+          : null
         return { statuses, byId: list?.byId ?? null, archivedIds, available: true }
       } catch {
         return empty
@@ -2459,6 +2470,39 @@ window.__ModuleLoader__.load({
      * @param {object[]} links - `session_links` 的返回（每项含 key / sessionId）。
      * @returns {Record<string, {state: string, pendingKind: string, running: boolean, sessionId: string}>}
      */
+    /**
+     * 安全读取宿主服务上的某个「子属性」（如 `uiSession.sessionStatus`）。
+     *
+     * ⚠️ **不能直接写 `service.sub`。** DSH 0.3.0 起，服务对象是 cordis 的
+     * traceable 代理：读取属性时若该服务声明了 `associate`（`uiSession` 就是），
+     * 会把它**重定向**成对复合属性 `uiSession.sessionStatus` 的访问
+     * （cordis `createTraceable` 的 get 陷阱）。而复合属性**必须在插件
+     * 的 inject 里声明过**，否则抛
+     * `cannot get property "uiSession.sessionStatus" without inject`。
+     *
+     * 我们不把 uiSession 等写进 inject：它们是**增强**，写进去就意味着
+     * 「宿主没装这些插件时本面板不激活」。所以按"取得到就用、取不到就降级"处理，
+     * 并且**必须把这次访问包在 try 里** —— 它可能在代理层抛错。
+     *
+     * 这条踩坑记录来自真实故障（2026-12-17 升级 0.3.0-rc.3 后面板白屏）：
+     * 原先 `for (const handle of [UI_SESSION?.sessionStatus, ...])` 写在
+     * useEffect 顶层、try 之外，一抛错就整个 main slot 崩掉。
+     *
+     * @param {object|null} service - `lookupService()` 拿到的句柄（可能为 null）。
+     * @param {string} name - 子属性名。
+     * @returns {any} 子属性值；服务缺失、访问被拒或抛错时一律返回 null。
+     */
+    function readServiceChild(service, name) {
+      if (service === null || service === undefined) return null
+      try {
+        const value = service[name]
+        return value === undefined ? null : value
+      } catch {
+        // 服务未在 inject 声明 → cordis 代理抛错。降级为"没有这个能力"。
+        return null
+      }
+    }
+
     function useLiveSessionStates(links) {
       const [tick, setTick] = useState(0)
       const latest = useLatest()
@@ -2468,7 +2512,13 @@ window.__ModuleLoader__.load({
         const bump = () => {
           if (latest()) setTick((n) => n + 1)
         }
-        for (const handle of [UI_SESSION?.sessionStatus, SESSIONS?.list]) {
+        // ⚠️ 取句柄时必须走 readServiceChild：直接写 `UI_SESSION?.sessionStatus`
+        // 会在 SESSION 非空但属性被代理拒绝时抛错，而这行原先在 try 之外。
+        const handles = [
+          readServiceChild(UI_SESSION, 'sessionStatus'),
+          readServiceChild(SESSIONS, 'list'),
+        ]
+        for (const handle of handles) {
           if (handle && typeof handle.subscribe === 'function') {
             try {
               const dispose = handle.subscribe(bump)

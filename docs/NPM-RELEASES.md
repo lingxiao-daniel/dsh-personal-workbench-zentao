@@ -1,0 +1,53 @@
+# npm 发布记录
+
+每次 `npm publish` 在这里追加一行。**版本号一经发布不可覆盖**，改动必须升号。
+
+| 版本 | 发布时间（本地） | 包名 | shasum | 备注 |
+|---|---|---|---|---|
+| 0.1.4 | 2026-12-18 约 10:46 | `@lingxiao-daniel/dsh-personal-workbench` | `6ef9b7a76c0c866c0075b43c76e0a8774318b18c` | 首次公开发布 |
+
+## 0.1.4（首次发布）
+
+- **内容**：16 个文件 / 247.7 kB（`index.js`、`client.js`、`lib/*.mjs` 6 个、
+  `cordis.patch.yml`、`locale/{en,zh}.json`、`icon.svg`、`package.json`、
+  `README.md`、`README.en.md`、`LICENSE`）
+- **engines.dsh**：`>=0.2.2-rc.5 <0.4.0-0`（放行 0.2.x 与 0.3.x，挡住 0.4 线）
+- **包含的修复**（此前都压在 0.1.3 一个版本号下）：
+  - `1a5d207` DSH 0.3.0 升级后面板白屏（服务属性访问未防 inject 拒绝）
+  - `da67906` 「转为会话」工作区标识字段传错（`id` ≠ `workspaceId`）
+  - `8085158` 「转为会话」永久失效（服务句柄取用时机 + 双重静默）
+- **`publishConfig`**：`{ "access": "public", "registry": "https://registry.npmjs.org" }`
+  —— 前者免去每次带 `--access public`（scoped 包默认私有会报 402），
+  后者防止发到本机默认的 `registry.npmmirror.com` 只读镜像。
+- **安装**：`npm i @lingxiao-daniel/dsh-personal-workbench`
+
+## 发布的坑（0.1.4 实录）
+
+1. **默认 registry 是 npmmirror 镜像**，只读，发不出去 →
+   已在 `publishConfig.registry` 写死官方源。
+2. **账号开了 2FA，`npm publish` 报
+   `E403 ... Two-factor authentication or granular access token with bypass 2fa enabled is required`**
+   → 两条路：`npm publish --otp=<6位码>`，或用带 `Bypass 2FA` 的 Granular Access Token。
+3. **`dry-run` 通过不代表能发**：dry-run 不写 registry，2FA 拒绝只在真实发布时暴露。
+4. **发布成功后 `npm view` 可能仍返回 404**（CDN 传播延迟）。判定是否成功看两点：
+   - 重复 publish 报 `E409 Cannot publish over previously staged version`
+     （这条消息来自服务端，不是 npm CLI 文案 —— CLI 的对应文案是
+     `You cannot publish over the previously published versions`）；
+   - 用认证请求直查 packument 能拿到 `dist-tags.latest`。
+5. **`cd` 到仓库目录要先确认真的切过去了**：在家目录下直接 `npm publish`
+   会报 `ENOENT ... <家目录>\package.json`（找不到 package.json）。
+
+## 发布 checklist（下次照做）
+
+```powershell
+cd <本仓库根目录>
+npm test                 # 全绿
+npm run pack:check       # 16 文件、无个人数据
+npm run pack:audit       # 本机指纹反查（只有作者机器上有数据）
+npm publish              # publishConfig 已写死官方源与 public
+npm view @lingxiao-daniel/dsh-personal-workbench version --registry=https://registry.npmjs.org
+```
+
+> ⚠️ **凭据纪律**：`_authToken` 只放本机 `~/.npmrc`，绝不粘进聊天、文档、提交。
+> 一旦外泄，必须去 https://www.npmjs.com/settings/lingxiao-daniel/tokens 删除该 token
+> —— **只清本机文件不够**，token 字符串本身仍是有效凭据。

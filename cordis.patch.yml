@@ -3,4 +3,5 @@
 # 线下任务与风险配置存 <profile>/data/dsh-zentao-panel/workbench.db（SQLite）。
 - insert:
     - id: personal-workbench
-      name: '@workspace/dsh-personal-workbench'
+      # ⚠️ 必须与 package.json 的 name 一致（宿主按它解析插件）。
+      name: '@lingxiao-daniel/dsh-personal-workbench'

@@ -26,7 +26,7 @@
 # 1. 安装（用你实际拿到的路径）
 dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.4.tgz
 
-# 2. 确认插件层已生效（应该能看到 # == @workspace/dsh-personal-workbench 这一段）
+# 2. 确认插件层已生效（应该能看到 # == @lingxiao-daniel/dsh-personal-workbench 这一段）
 dsh --profile web --dump-config
 
 # 3. 重启 dsh web
@@ -40,7 +40,7 @@ dsh --profile web --dump-config
 ### 卸载
 
 ```bash
-dsh plugin --profile web remove @workspace/dsh-personal-workbench
+dsh plugin --profile web remove @lingxiao-daniel/dsh-personal-workbench
 ```
 
 ## 三、你的数据存在哪
@@ -172,22 +172,44 @@ pnpm pack             # 产出 workspace-dsh-personal-workbench-<version>.tgz
 
 **改版本号的地方**：`package.json` 的 `version`。tgz 文件名由它决定。
 
-### 公网发布前还需要处理（当前未做）
+### 公网发布（npm）
 
-本包名 `@workspace/dsh-personal-workbench` 是**本地 workspace 约定名**，不适合发布到公网 npm。
-若要公开发布，需要（共 **7 处**要同步改，已逐个数过）：
+包名已改为 **`@lingxiao-daniel/dsh-personal-workbench`**（`@lingxiao-daniel` 是
+本仓库作者在 npm 上的用户名，scope 随账号自动拥有，无需额外申请）。
 
-1. `package.json` 的 `name` 改为你在 npm 上拥有的 scope（如 `@yourname/dsh-personal-workbench`）；
-2. **`client.js` 顶部的模块 id**（`window.__ModuleLoader__.load({ id: ... })`）——
-   它必须与包名完全一致，否则 Client 半边加载不出来；
-3. `cordis.patch.yml` 里的 `name:`；
-4. `test/client-smoke.test.mjs` 里对该 id 的断言；
-5. `DISTRIBUTION.md` 的 3 处命令示例；
-6. `README.md` 与 `docs/` 里出现的包名；
-7. `repository.url`（目前是占位符 `your-org`）。
+包名必须与下面几处**完全一致**，否则 Client 半边会**静默不加载**（不报错、
+只是面板不出来）：
 
-> `package.json` 里**没有** `private: true`（本包从一开始就没有这个字段），
-> 所以无需"去掉"——早期版本的本文档写过这一条，是错的，已删。
+| 位置 | 内容 |
+|---|---|
+| `package.json` | `"name"` |
+| `client.js` 顶部 | `window.__ModuleLoader__.load({ id: ... })` |
+| `cordis.patch.yml` | `name:` |
+| `test/client-smoke.test.mjs` | 对该 id 的断言 |
+
+#### 发布步骤
+
+```bash
+# 1. 登录（镜像不能发布，必须显式指定官方源）
+npm login --registry=https://registry.npmjs.org
+npm whoami --registry=https://registry.npmjs.org   # 应打印你的用户名
+
+# 2. 发布（package.json 的 publishConfig 已写死 access=public 与官方源，
+#    所以无需 --access public，也不会因默认镜像而失败）
+npm publish
+
+# 3. 验证
+npm view @lingxiao-daniel/dsh-personal-workbench version --registry=https://registry.npmjs.org
+```
+
+> ⚠️ **版本号发布后不可覆盖**：已发布的 `0.1.4` 不能再发，改动必须升号。
+> ⚠️ 本机默认 registry 是 npmmirror（**只读镜像**），不显式指定官方源会发布失败。
+> `package.json` 已声明 `publishConfig.registry`，所以 `npm publish` 会自动走官方源。
 >
-> 另需注意：本机 npm 未登录，且 registry 指向 npmmirror 镜像（**镜像不能发布**），
-> 发布前要先 `npm login --registry=https://registry.npmjs.org/`。
+> `package.json` 里**没有** `private: true`（本包从一开始就没有这个字段）。
+
+#### 市场索引会自动跟随
+
+`dsh-plugin-market` 的上游探测脚本会读仓库 `package.json` 的 `name`，去 registry
+查该包是否存在、`repository` 是否指向本仓库；匹配就写入 `npm` / `version` 字段。
+**无需手写或提 PR 补 `npm` 字段**，发布后等下一个 nightly 即可。

@@ -129,27 +129,25 @@ L9173  `${filteredItems.length} 条`
 
 **优先级不高**：只有在英文界面下才会暴露。当前用户是中文环境，看不到。
 
-### ② 发布相关：换掉 `@workspace` scope
+### ② 发布相关：换掉 `@workspace` scope —— ✅ **已完成（2026-12-18）**
 
 | | |
 |---|---|
-| 现状 | `package.json` name = `@workspace/dsh-personal-workbench` |
-| 问题 | `@workspace` 是本地占位 scope；发 npm 前必须换成真实 scope |
+| 当时现状 | `package.json` name = `@workspace/dsh-personal-workbench` |
+| 当时问题 | `@workspace` 是本地占位 scope；发 npm 前必须换成真实 scope |
+| **现状** | name = **`@lingxiao-daniel/dsh-personal-workbench`**（作者 npm 用户名，scope 随账号拥有） |
 
-**实际出现位置只有 3 处需要改**（报告说 7 处，其余是文档引用）：
+**当时判断「实际只需改 3 处」是对的**（其余是文档引用）：
 
 ```
-package.json:2      "name": "@workspace/dsh-personal-workbench"
-client.js:8         id: '@workspace/dsh-personal-workbench'   ← 加载器 id 必须与包名完全一致
-cordis.patch.yml:6
+package.json:2      "name": "@lingxiao-daniel/dsh-personal-workbench"
+client.js:8         id: '@lingxiao-daniel/dsh-personal-workbench'   ← 必须与包名完全一致
+cordis.patch.yml:6  name: '@lingxiao-daniel/dsh-personal-workbench'
 ```
 
-**为什么现在不做**：
-- 插件**已通过 PR #22197 上架市场**（索引从 git 源读，不依赖 npm）
-- `repository` 字段**已经补好了**（报告说缺，实际存在）
-- 改动会**破坏本机已装的 profile**（junction 指向的包名变了，需要重装）
-
-**结论**：**等真要发 npm 时再做**，现在做只有破坏性、没有收益。
+**当时说的「为什么现在不做」已被现实推翻**：现在就是要发 npm，所以做了。
+本机 profile 确实需要重装（junction 指向的包名变了），已按 Junction 方式重建，
+**没有用 `pnpm install`**（它会实体拷贝，正是面板失效的根因）。
 
 ---
 

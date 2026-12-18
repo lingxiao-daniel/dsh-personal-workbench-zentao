@@ -258,7 +258,7 @@ and completes it.
 ### Uninstall
 
 ```bash
-dsh plugin --profile web remove @workspace/dsh-personal-workbench
+dsh plugin --profile web remove @lingxiao-daniel/dsh-personal-workbench
 ```
 
 ---

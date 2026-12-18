@@ -236,7 +236,7 @@ dsh --profile web --dump-config
 ### 卸载
 
 ```bash
-dsh plugin --profile web remove @workspace/dsh-personal-workbench
+dsh plugin --profile web remove @lingxiao-daniel/dsh-personal-workbench
 ```
 
 ---

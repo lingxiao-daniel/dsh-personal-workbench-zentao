@@ -29,7 +29,7 @@ function loadFactory({ require: requireStub }) {
   const run = new Function('window', 'require', source)
   run(window, requireStub)
   assert.ok(loaded, 'client.js 没有注册到 __ModuleLoader__')
-  assert.equal(loaded.id, '@workspace/dsh-personal-workbench')
+  assert.equal(loaded.id, '@lingxiao-daniel/dsh-personal-workbench')
   return loaded
 }
 

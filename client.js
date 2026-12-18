@@ -5,7 +5,9 @@
  * 数据全部走同源只读接口 `/zentao-panel/api/*`，由 Host 半边带凭据访问禅道。
  */
 window.__ModuleLoader__.load({
-  id: '@workspace/dsh-personal-workbench',
+  // ⚠️ 必须与 package.json 的 `name` 完全一致：不一致时宿主按包名找不到这个
+  // 模块，Client 半边**静默不加载**（不报错、只是面板不出来）。
+  id: '@lingxiao-daniel/dsh-personal-workbench',
   factory(require) {
     const React = require('react')
     const h = React.createElement

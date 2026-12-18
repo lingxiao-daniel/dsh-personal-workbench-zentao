@@ -227,7 +227,7 @@ sent to Zentao**.
 | Item | Requirement |
 |---|---|
 | Node.js | **≥ 24** (the plugin uses the built-in `node:sqlite`) |
-| DSH | `>=0.2.2-rc.5 <0.3.0` (declared in `engines.dsh`) |
+| DSH | `>=0.2.2-rc.5 <0.4.0-0` (declared in `engines.dsh`; covers 0.2.x and 0.3.x) |
 | Zentao | OpenAPI v2 support (generally 16+) |
 
 ### Install
@@ -237,7 +237,7 @@ sent to Zentao**.
 dsh plugin --profile web add link:/path/to/this/repo
 
 # Option 2: install from a packed tgz
-dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.3.tgz
+dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.4.tgz
 
 # Confirm the plugin layer is active
 dsh --profile web --dump-config
@@ -334,7 +334,7 @@ into a different profile.
 → Upgrade Node; check with `node -v`.
 
 **Install refused because the DSH version does not satisfy**
-→ `engines.dsh` is pinned to `>=0.2.2-rc.5 <0.3.0`.
+→ `engines.dsh` is pinned to `>=0.2.2-rc.5 <0.4.0-0` (both 0.2.x and 0.3.x are accepted).
 
 **The page opens but the list is empty and returns 401**
 → Zentao credentials are missing or expired; reopen "Settings" and save them again.

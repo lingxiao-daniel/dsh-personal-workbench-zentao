@@ -207,7 +207,7 @@ Bug 类型 → 严重程度 → 优先级 → 指派给 → Bug 标题 → 重�
 | 项 | 要求 |
 |---|---|
 | Node.js | **≥ 24**（插件用内置 `node:sqlite`） |
-| DSH | `>=0.2.2-rc.5 <0.3.0`（`engines.dsh` 已声明） |
+| DSH | `>=0.2.2-rc.5 <0.4.0-0`（`engines.dsh` 已声明，覆盖 0.2.x 与 0.3.x） |
 | 禅道 | 支持 OpenAPI v2（一般是 16+） |
 
 ### 安装
@@ -217,7 +217,7 @@ Bug 类型 → 严重程度 → 优先级 → 指派给 → Bug 标题 → 重�
 dsh plugin --profile web add link:/path/to/this/repo
 
 # 方式二：从打包好的 tgz
-dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.3.tgz
+dsh plugin --profile web add ./workspace-dsh-personal-workbench-0.1.4.tgz
 
 # 确认插件层已生效
 dsh --profile web --dump-config
@@ -308,7 +308,7 @@ dsh plugin --profile web remove @workspace/dsh-personal-workbench
 → 升级 Node，`node -v` 看一下。
 
 **安装被拒绝，说 DSH 版本不满足**
-→ `engines.dsh` 限定在 `>=0.2.2-rc.5 <0.3.0`。
+→ `engines.dsh` 限定在 `>=0.2.2-rc.5 <0.4.0-0`（0.2.x 与 0.3.x 均可）。
 
 **页面能开但列表空、报 401**
 → 禅道凭据没填或已失效，点右上角「设置」重填并保存。

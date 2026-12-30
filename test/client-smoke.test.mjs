@@ -459,3 +459,29 @@ test('附件与截图链接都指向同源图片代理', () => {
   assert.match(source, /const commentImages = Array\.isArray\(item\.commentImages\)/, '动态截图仍渲染')
   assert.match(source, /h\(StepImages, \{ images: bug\.stepImages, t \}\)/, '缺陷步骤截图仍渲染')
 })
+
+test('截图可放大查看：点击打开全屏大图浮层，Esc 走捕获阶段避免连带关闭详情', () => {
+  // 关键回归：webview 里 <a target="_blank"> 没有去处，点击截图毫无反应（0.1.4 用户实测）。
+  const stepImages = source.slice(source.indexOf('function StepImages'), source.indexOf('function BugDetail'))
+  assert.match(stepImages, /onClick: \(\) => setPreview\(image\)/, '点截图应打开大图浮层')
+  assert.doesNotMatch(stepImages, /target: '_blank',\s*\n\s*rel: 'noreferrer',\s*\n\s*title: image\.alt/, '截图外层不应再包 target=_blank 的链接')
+  assert.doesNotMatch(stepImages, /href: image\.src \|\| image\.url/, '缩略图不应再是 <a href> 包裹')
+
+  const lightbox = source.slice(source.indexOf('function ImageLightbox'), source.indexOf('/** 附件区块'))
+  assert.match(lightbox, /zIndex: 50/, '浮层层级须高于 Modal(40) 与 DetailShell(38)')
+  assert.match(lightbox, /addEventListener\('keydown', onKeyDown, true\)/, 'Esc 必须捕获阶段监听，否则一次按键连详情一起关掉')
+  assert.match(lightbox, /event\.stopPropagation\(\)/, '捕获到 Esc 后要截断，不能传给 DetailShell/Modal')
+  assert.match(lightbox, /onClick: onClose/, '点遮罩可关闭')
+  assert.match(lightbox, /detail\.closeImage/, '关闭按钮要有无障碍文案')
+  assert.match(lightbox, /top: 52/, '✕ 不能贴窗口右上角（top 16 会与 DSH 窗口关闭钮挤在一起误关窗口）')
+  // 中英文文案都齐
+  assert.match(source, /'detail\.closeImage': '关闭大图预览'/)
+  assert.match(source, /'detail\.closeImage': 'Close image preview'/)
+})
+
+test('图片附件点击放大而非开新窗口，非图片附件保持下载链接', () => {
+  const filesBlock = source.slice(source.indexOf('function FilesBlock'), source.indexOf('function StepImages'))
+  assert.match(filesBlock, /setPreview\(\{ src: file\.url/, '图片附件点击应打开大图浮层')
+  assert.match(filesBlock, /event\.preventDefault\(\)/, '要拦住 <a> 默认的 target=_blank 行为')
+  assert.match(filesBlock, /h\(ImageLightbox, \{ key: 'preview', src: preview\.src/, '浮层要在 FilesBlock 内渲染')
+})

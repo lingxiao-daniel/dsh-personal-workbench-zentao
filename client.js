@@ -319,6 +319,7 @@ window.__ModuleLoader__.load({
       'bugs.steps': '重现步骤',
       'bugs.stepImages': '步骤截图',
       'bugs.stepImageFailed': '步骤截图加载失败',
+      'detail.closeImage': '关闭大图预览',
       'bugs.pager.prev': '上一页',
       'bugs.pager.next': '下一页',
       'bugs.pager.info': '第 {page} / {total} 页',
@@ -726,6 +727,7 @@ window.__ModuleLoader__.load({
       'bugs.steps': 'Steps',
       'bugs.stepImages': 'Step screenshots',
       'bugs.stepImageFailed': 'Step screenshot failed to load',
+      'detail.closeImage': 'Close image preview',
       'bugs.pager.prev': 'Prev',
       'bugs.pager.next': 'Next',
       'bugs.pager.info': 'Page {page} / {total}',
@@ -4964,9 +4966,96 @@ window.__ModuleLoader__.load({
     }
 
     /** 缺陷详情。 */
+    /**
+     * 大图浮层：点详情里的截图/图片附件时全屏预览。
+     *
+     * 为什么不用 `<a target="_blank">`：面板跑在 DSH 的内嵌 webview 里，
+     * 新开窗口没有去处，点击毫无反应（0.1.4 用户实测）。这里是同源渲染层，
+     * 用同一张代理图（`/api/image?file=<id>`），凭据仍由 Host 侧带，不泄露。
+     *
+     * 分层：50 > Modal(40) > DetailShell(38)——盖在详情抽屉之上，
+     * 关掉后详情原样还在。
+     */
+    function ImageLightbox({ src, alt, t, onClose }) {
+      // Esc 必须走**捕获阶段**：DetailShell / Modal 都在 document 冒泡阶段监听
+      // Esc，普通冒泡监听会让一次按键把浮层和底下的详情一起关掉。
+      useEffect(() => {
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            onClose()
+          }
+        }
+        document.addEventListener('keydown', onKeyDown, true)
+        return () => document.removeEventListener('keydown', onKeyDown, true)
+      }, [onClose])
+      return h(
+        'div',
+        {
+          role: 'presentation',
+          style: {
+            position: 'fixed',
+            inset: 0,
+            zIndex: 50,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 28,
+            background: 'rgba(8,11,17,0.78)',
+            backdropFilter: 'blur(2px)',
+          },
+          onClick: onClose,
+        },
+        h('img', {
+          src,
+          alt,
+          style: {
+            maxWidth: '100%',
+            maxHeight: '100%',
+            objectFit: 'contain',
+            borderRadius: 10,
+            // 独立描边 + 轻阴影，让深色遮罩上的浅色截图仍有边界感。
+            border: `1px solid ${C.line}`,
+            boxShadow: '0 24px 64px rgba(0,0,0,0.5)',
+            background: C.layer2,
+            // 遮罩本身可点关闭，图片上点击也不应该关闭：挡住冒泡。
+          },
+          onClick: (event) => event.stopPropagation(),
+        }),
+        h(
+          'button',
+          {
+            type: 'button',
+            'aria-label': t('detail.closeImage'),
+            title: t('detail.closeImage'),
+            onClick: onClose,
+            style: {
+              position: 'absolute',
+              // 不能贴窗口右上角 16px：DSH 自带的窗口关闭钮就在那条带里，
+              // 两者太近极易误点，把整个 DSH 窗口关掉。下移到标题栏（约 40px）之下。
+              top: 52,
+              right: 18,
+              width: 34,
+              height: 34,
+              borderRadius: 99,
+              border: `1px solid ${C.line}`,
+              background: 'rgba(255,255,255,0.08)',
+              color: '#e8ecf4',
+              fontSize: 15,
+              lineHeight: 1,
+              cursor: 'pointer',
+            },
+          },
+          '✕',
+        ),
+      )
+    }
+
     /** 附件区块：名称 + 大小 + 点击下载（图片走同源代理，其余仅展示）。 */
     function FilesBlock({ files, t }) {
       const list = Array.isArray(files) ? files : []
+      // 图片附件点击打开大图浮层，非图片保持原样（无链接则纯展示）。
+      const [preview, setPreview] = useState(null)
       if (list.length === 0) return null
       return h(
         Section,
@@ -4974,15 +5063,23 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-          list.map((file) =>
-            h(
+          list.map((file) => {
+            const clickable = Boolean(file.url)
+            const onOpen = clickable
+              ? (event) => {
+                  event.preventDefault()
+                  setPreview({ src: file.url, alt: file.title || `#${file.id}` })
+                }
+              : undefined
+            return h(
               'a',
               {
                 key: file.id,
                 href: file.url || undefined,
-                target: '_blank',
-                rel: 'noreferrer',
+                target: clickable ? undefined : '_blank',
+                rel: clickable ? undefined : 'noreferrer',
                 title: file.title,
+                onClick: onOpen,
                 style: {
                   display: 'flex',
                   alignItems: 'center',
@@ -4994,6 +5091,7 @@ window.__ModuleLoader__.load({
                   borderRadius: 8,
                   border: `1px solid ${C.line}`,
                   background: C.layer1,
+                  cursor: clickable ? 'zoom-in' : undefined,
                 },
               },
               h(
@@ -5002,8 +5100,9 @@ window.__ModuleLoader__.load({
                 file.title || `#${file.id}`,
               ),
               file.size ? h('span', { style: { color: C.dim, fontSize: 11, flex: 'none' } }, `${Math.max(1, Math.round(file.size / 1024))} KB`) : null,
-            ),
-          ),
+            )
+          }),
+          preview ? h(ImageLightbox, { key: 'preview', src: preview.src, alt: preview.alt, t, onClose: () => setPreview(null) }) : null,
         ),
       )
     }
@@ -5015,6 +5114,8 @@ window.__ModuleLoader__.load({
     function StepImages({ images, t, label, compact = false }) {
       const list = Array.isArray(images) ? images : []
       const [failed, setFailed] = React.useState({})
+      // 当前放大查看的截图（点缩略图打开，Esc/点遮罩/✕ 关闭）。
+      const [preview, setPreview] = useState(null)
       if (list.length === 0) return null
       return h(
         'div',
@@ -5027,36 +5128,48 @@ window.__ModuleLoader__.load({
             'div',
             { key: image.url, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
             // 图片走本插件同源代理：浏览器跨站请求禅道不会带 zentaosid，直连必然裂图。
-            h(
-              'a',
-              {
-                href: image.src || image.url,
-                target: '_blank',
-                rel: 'noreferrer',
-                title: image.alt || image.id,
-              },
-              failed[image.url]
-                ? h(
-                    'span',
-                    { style: { fontSize: 12, color: C.danger } },
-                    `${t('bugs.stepImageFailed')}：${image.alt || image.id}`,
-                  )
-                : h('img', {
-                    src: image.src || image.url,
-                    alt: image.alt || image.id,
-                    loading: 'lazy',
-                    onError: () => setFailed((prev) => ({ ...prev, [image.url]: true })),
-                    style: {
-                      display: 'block',
-                      maxWidth: '100%',
-                      maxHeight: compact ? 200 : 320,
-                      objectFit: 'contain',
-                      borderRadius: 9,
-                      border: `1px solid ${C.line}`,
-                      background: C.layer2,
-                    },
-                  }),
-            ),
+            // 点击打开同源大图浮层（webview 里 target="_blank" 没有去处，点了没反应）。
+            failed[image.url]
+              ? h(
+                  'span',
+                  { style: { fontSize: 12, color: C.danger } },
+                  `${t('bugs.stepImageFailed')}：${image.alt || image.id}`,
+                )
+              : h('img', {
+                  src: image.src || image.url,
+                  alt: image.alt || image.id,
+                  loading: 'lazy',
+                  role: 'button',
+                  tabIndex: 0,
+                  'aria-label': `${image.alt || image.id}（${t('bugs.stepImages')}）`,
+                  onError: () => setFailed((prev) => ({ ...prev, [image.url]: true })),
+                  onClick: () => setPreview(image),
+                  onKeyDown: (event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      setPreview(image)
+                    }
+                  },
+                  style: {
+                    display: 'block',
+                    maxWidth: '100%',
+                    maxHeight: compact ? 200 : 320,
+                    objectFit: 'contain',
+                    borderRadius: 9,
+                    border: `1px solid ${C.line}`,
+                    background: C.layer2,
+                    cursor: 'zoom-in',
+                  },
+                }),
+            preview && (preview.url || '') === (image.url || '')
+              ? h(ImageLightbox, {
+                  key: 'preview',
+                  src: preview.src || preview.url,
+                  alt: preview.alt || preview.id,
+                  t,
+                  onClose: () => setPreview(null),
+                })
+              : null,
             h(
               'a',
               {

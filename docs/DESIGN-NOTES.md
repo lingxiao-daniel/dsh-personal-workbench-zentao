@@ -1137,6 +1137,37 @@ for (const handle of [UI_SESSION?.sessionStatus, SESSIONS?.list]) { ... }
 
 回归测试：`test/inject-safety.test.mjs`（4 项，含"断言前必须先剔除注释"的教训——
 修复注释里引用了旧写法，不剔除会把说明文字当成违规代码）。
+
+### 截图放大：webview 里 `target="_blank"` 没有去处，点击等于没反应
+
+**实测故障（2026-12-17，DSH 0.3.0-rc.3）**：缺陷详情里的截图点不开、
+放大不了。截图本身能显示（同源代理正常），但点击毫无反应。
+
+**机制**：`StepImages` 原先把每张截图包在 `<a target="_blank" rel="noreferrer">`
+里，指望浏览器新开标签页看大图。但面板跑在 DSH 的**内嵌 webview** 里，
+没有"新窗口"这个去处——点击既不报错也不跳转，用户感知就是"点了没反应"。
+附件区块（`FilesBlock`）的图片附件同样是 `<a target="_blank">`，同一个坑。
+
+**修法**：新增 `ImageLightbox` 全屏浮层（zIndex 50 > Modal 40 > DetailShell 38），
+点截图/图片附件就地在顶层渲染同一张代理图，Esc / 点遮罩 / ✕ 关闭：
+
+1. `StepImages`：缩略图从 `<a>` 包裹改为 `<img role="button">` 直接收
+   click/Enter/Space，`cursor: zoom-in` 提示可点；图片标题的小链接保留
+   （它指向禅道原始页面，属于"在网页里看出处"的路径）；
+2. `FilesBlock`：图片附件（有同源代理 `file.url` 的）拦截默认行为打开浮层，
+   非图片附件保持 `<a target="_blank">` 下载原样；
+3. **Esc 必须走捕获阶段**：`DetailShell` / `Modal` 都在 document 冒泡阶段监听
+   Esc，浮层若也在冒泡阶段监听，一次按键会顺着冒泡把底下的详情一起关掉。
+   `addEventListener('keydown', handler, true)` + `stopPropagation()` 截断。
+
+> 教训：**webview 里的新窗口没有去处**。所有"打开新标签页"的交互
+> （看大图、看出处）都要改成就地浮层或同源路由，`target="_blank"` 只对
+> 真浏览器有意义。多层浮层各自监听 Esc 时，层级高的必须捕获阶段截断，
+> 否则"关一个变关一串"。
+
+回归测试：`test/client-smoke.test.mjs`（浮层结构、zIndex、捕获阶段 Esc、
+图片/非图片附件分流、双语文案）。
+
 ### 「转为会话」失败：工作区标识有两套，`id` ≠ `workspaceId`
 
 **实测故障（2026-12-17，DSH 0.3.0-rc.3）**：点「创建会话」只提示

@@ -4,7 +4,7 @@
 
 | 版本 | 发布时间（本地） | 包名 | shasum | 备注 |
 |---|---|---|---|---|
-| 0.1.5 | 2026-12-30 | `@lingxiao-daniel/dsh-personal-workbench` | 发布后回填 | 缺陷详情截图可点开放大 |
+| 0.1.5 | 2026-12-30 17:06 | `@lingxiao-daniel/dsh-personal-workbench` | `1b045aa1d4651cbb445f84f03a14fd1c1db42642` | 缺陷详情截图可点开放大 |
 | 0.1.4 | 2026-12-18 约 10:46 | `@lingxiao-daniel/dsh-personal-workbench` | `6ef9b7a76c0c866c0075b43c76e0a8774318b18c` | 首次公开发布 |
 
 ## 0.1.5（详情截图放大）

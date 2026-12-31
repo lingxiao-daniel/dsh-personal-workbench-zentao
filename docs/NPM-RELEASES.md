@@ -4,7 +4,7 @@
 
 | 版本 | 发布时间（本地） | 包名 | shasum | 备注 |
 |---|---|---|---|---|
-| 0.1.7 | 2026-12-31 17:1x | `@lingxiao-daniel/dsh-personal-workbench` | `ed4a75c084d931d5db5c922c980cc38d07ee12e7` | 适配 DSH 0.4 存储域 v3 |
+| 0.1.7 | 2026-12-31 17:02 | `@lingxiao-daniel/dsh-personal-workbench` | `ed4a75c084d931d5db5c922c980cc38d07ee12e7` | 适配 DSH 0.4 存储域 v3 |
 | 0.1.6 | 2026-12-31 10:10 | `@lingxiao-daniel/dsh-personal-workbench` | `d1543cea2fa7e7319da5423f1d2d33a834afa1c6` | 转会话图片落盘 + 目录浏览器跨盘 |
 | 0.1.5 | 2026-12-30 17:06 | `@lingxiao-daniel/dsh-personal-workbench` | `1b045aa1d4651cbb445f84f03a14fd1c1db42642` | 缺陷详情截图可点开放大 |
 | 0.1.4 | 2026-12-18 约 10:46 | `@lingxiao-daniel/dsh-personal-workbench` | `6ef9b7a76c0c866c0075b43c76e0a8774318b18c` | 首次公开发布 |

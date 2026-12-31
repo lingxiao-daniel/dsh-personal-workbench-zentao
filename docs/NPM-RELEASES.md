@@ -4,8 +4,28 @@
 
 | 版本 | 发布时间（本地） | 包名 | shasum | 备注 |
 |---|---|---|---|---|
+| 0.1.6 | 2026-12-31 10:10 | `@lingxiao-daniel/dsh-personal-workbench` | `d1543cea2fa7e7319da5423f1d2d33a834afa1c6` | 转会话图片落盘 + 目录浏览器跨盘 |
 | 0.1.5 | 2026-12-30 17:06 | `@lingxiao-daniel/dsh-personal-workbench` | `1b045aa1d4651cbb445f84f03a14fd1c1db42642` | 缺陷详情截图可点开放大 |
 | 0.1.4 | 2026-12-18 约 10:46 | `@lingxiao-daniel/dsh-personal-workbench` | `6ef9b7a76c0c866c0075b43c76e0a8774318b18c` | 首次公开发布 |
+
+## 0.1.6（转会话图片落盘 + 目录浏览器跨盘）
+
+- **内容 1**：「转为会话」创建会话前，Host 把缺陷图片/附件用禅道 token
+  下载写到**所选工作区** `.dsh-zentao/bug-<id>/`，提示词末尾追加
+  `![截图](<路径>)` 清单；导出失败**不阻断创建**。
+- **内容 2**：目录浏览器新增盘符行 + 手动路径跳转（Host `GET /api/drives`
+  探测 `A:\`..`Z:\`），修掉只能从宿主 home 起步的跨盘限制；盘符高亮改
+  盘根前缀判断；错误提示本地化（`dirBadPath`）；`truncated` 不再静默。
+- **最关键的坑**：图片路径里的反斜杠会被 CommonMark 转义吃掉
+  （`.dsh-zentao` 的 `\.` 恰好是合法转义，**100% 命中**，micromark 实证）。
+  修法 `markdownImageTarget()`：反斜杠转正斜杠 + `<…>` 尖括号包裹
+  （含空格路径的裸目标整条语法失效，也是实证）。
+- **发布自查新增拦截面**：本次新增的注释/测试夹具/文档里带了作者本机
+  真实用户名与绝对路径（17 处），`pack:check` 与 `presubmit-scan` 均拦下；
+  全部改为占位写法，测试里 profile 路径改**运行时推导**不硬编码。
+  测试里用 DSH 同源 micromark 实证解析的能力保留（环境变量 + 家目录拼接）。
+- **测试**：593 项全绿（较 0.1.5 新增 25 项：`test/bug-assets.test.mjs` 8 项、
+  `test/session-assets.test.mjs` 17 项）。
 
 ## 0.1.5（详情截图放大）
 

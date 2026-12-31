@@ -4,9 +4,30 @@
 
 | 版本 | 发布时间（本地） | 包名 | shasum | 备注 |
 |---|---|---|---|---|
+| 0.1.7 | 2026-12-31 17:1x | `@lingxiao-daniel/dsh-personal-workbench` | `ed4a75c084d931d5db5c922c980cc38d07ee12e7` | 适配 DSH 0.4 存储域 v3 |
 | 0.1.6 | 2026-12-31 10:10 | `@lingxiao-daniel/dsh-personal-workbench` | `d1543cea2fa7e7319da5423f1d2d33a834afa1c6` | 转会话图片落盘 + 目录浏览器跨盘 |
 | 0.1.5 | 2026-12-30 17:06 | `@lingxiao-daniel/dsh-personal-workbench` | `1b045aa1d4651cbb445f84f03a14fd1c1db42642` | 缺陷详情截图可点开放大 |
 | 0.1.4 | 2026-12-18 约 10:46 | `@lingxiao-daniel/dsh-personal-workbench` | `6ef9b7a76c0c866c0075b43c76e0a8774318b18c` | 首次公开发布 |
+
+## 0.1.7（适配 DSH 0.4 工作区存储域 v3）
+
+- **触发**：DSH Desktop 升 0.4.0-rc.1 后插件被 `incompatible-version` 拒载，
+  左侧栏「个人工作台」入口整块消失。
+- **根因 1**：`engines.dsh` 旧上界 `<0.4.0-0` 挡住 0.4 线。
+  → 改 `^0.4.0-rc.1`（下界精确拷运行版本含 prerelease，includePrerelease
+  参与匹配：放行 0.4.0-rc.1/0.4.0/0.4.x，挡住 0.3 与 0.5）。
+- **根因 2**：0.4 workspace 存储域 v3 移除 `Workspace.path` 与 `Workspace.status()`。
+  → 新增 `workspaceMainDirectory()`：主目录 =
+  `registry.environments.mainDirectory(defaultEnvironmentId)`；
+  `missing` 改为 fs `access` 探测该主目录；POST /workspaces 同步。
+- **回归测试**：新增两条（禁 `workspace.status()`/`workspace.path` 回流；
+  engines 范围放行 0.4 挡 0.3/0.5）。
+- **scripts/verify-engines.mjs**：支持 `--runtime` / `--desktop` /
+  `DSH_RUNTIME_VERSION`，打印版本来源；npm 全局残留旧版会显式提示。
+- **测试**：594 项全绿 + 1 项环境性跳过（tgz 解析器，仓库无 tgz）。
+- **发布方式**：先 `npm pack` 出 tgz → `pack-audit` 审**同一个 tgz**（16 文件、
+  254 kB、9 条本机指纹反查通过）→ `npm publish <tgz>`，审过的即发出的。
+
 
 ## 0.1.6（转会话图片落盘 + 目录浏览器跨盘）
 

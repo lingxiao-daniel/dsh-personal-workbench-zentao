@@ -4111,7 +4111,7 @@ function registerTools(ctx, client, store) {
 
 /**
  * 列出 DSH 的工作区，供「转为会话」选择目录。
- * 只读 registry 的内存投影；status() 会探测目录存在性，缺失的标 missing 让前端置灰。
+ * 只读 registry 的内存投影；按默认环境的主目录探测存在性，缺失的标 missing 让前端置灰。
  *
  * ⚠️ `id` 与 `workspaceId` 是**两个不同字段**，必须都返回：
  *   - `id`          registry 记录 id，用于我自己的 /workspaces/{id} 之类
@@ -4122,26 +4122,49 @@ function registerTools(ctx, client, store) {
  * find 匹配不到 → 抛 `unknown workspace <id>` → 被 catch 吞掉 →
  * 界面只显示「当前环境无法新建会话，已把上下文复制到剪贴板」。
  * 症状像是"环境不支持"，实际只是传错了字段。
+ *
+ * DSH 0.4.0（workspace 存储域 v3）起实体不再有 `path` / `status()`：
+ * 工作区改为拥有一个环境（一组目录资源），主目录 =
+ * `registry.environments.mainDirectory(workspace.defaultEnvironmentId)`
+ * （即环境资源列表的第一项）。宿主侧 /workspaces 只读不写，
+ * 列表里逐个工作区探测其主目录即可（与 0.3 的 status() 等价）。
  */
+/** 读一个工作区默认环境的主目录；取不到（旧宿主/未知环境）返回 ''。 */
+function workspaceMainDirectory(registry, workspace) {
+  try {
+    const id = workspace?.defaultEnvironmentId
+    if (id === undefined || id === null || id === '') return ''
+    const main = registry?.environments?.mainDirectory?.(id)
+    return typeof main === 'string' ? main : ''
+  } catch {
+    // EnvironmentUnknownError 等都按"没有主目录"处理。
+    return ''
+  }
+}
 async function listWorkspaces(ctx) {
   const registry = ctx?.workspaceRegistry
   if (registry === undefined) return []
   const items = registry.list()
   const workspaces = []
   for (const workspace of items) {
+    const mainDirectory = workspaceMainDirectory(registry, workspace)
     let missing = false
-    try {
-      missing = (await workspace.status()) === 'missing-dir'
-    } catch {
-      // 探测失败不等于目录缺失，按可用处理。
-      missing = false
+    if (mainDirectory !== '') {
+      try {
+        const { access } = await import('node:fs/promises')
+        await access(mainDirectory)
+      } catch {
+        // 目录不存在/不可访问 → 前端置灰。
+        missing = true
+      }
     }
+    // 探测失败不等于目录缺失：主目录读不出时按可用处理（missing=false）。
     workspaces.push({
       id: String(workspace.id),
       // DSH 客户端服务按这个字段匹配工作区；取不到时回落到 id（老版本可能没有）。
       workspaceId: String(workspace.workspaceId ?? workspace.id),
       title: String(workspace.title ?? ''),
-      path: String(workspace.path ?? ''),
+      path: mainDirectory,
       missing,
     })
   }
@@ -4384,7 +4407,7 @@ function buildRoutes(client, ctx, store) {
             // 与 listWorkspaces 同理：客户端服务按 workspaceId 匹配工作区。
             workspaceId: String(workspace.workspaceId ?? workspace.id),
             title: String(workspace.title ?? ''),
-            path: String(workspace.path ?? ''),
+            path: workspaceMainDirectory(registry, workspace),
             missing: false,
           },
         }

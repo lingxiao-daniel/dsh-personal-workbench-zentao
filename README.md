@@ -207,7 +207,7 @@ Bug 类型 → 严重程度 → 优先级 → 指派给 → Bug 标题 → 重�
 | 项 | 要求 |
 |---|---|
 | Node.js | **≥ 24**（插件用内置 `node:sqlite`） |
-| DSH | `>=0.2.2-rc.5 <0.4.0-0`（`engines.dsh` 已声明，覆盖 0.2.x 与 0.3.x） |
+| DSH | `^0.4.0-rc.1`（`engines.dsh` 已声明，覆盖 0.4.x 线） |
 | 禅道 | 支持 OpenAPI v2（一般是 16+） |
 
 ### 安装
@@ -308,7 +308,7 @@ dsh plugin --profile web remove @lingxiao-daniel/dsh-personal-workbench
 → 升级 Node，`node -v` 看一下。
 
 **安装被拒绝，说 DSH 版本不满足**
-→ `engines.dsh` 限定在 `>=0.2.2-rc.5 <0.4.0-0`（0.2.x 与 0.3.x 均可）。
+→ `engines.dsh` 限定在 `^0.4.0-rc.1`（0.4.x 线均可）。
 
 **页面能开但列表空、报 401**
 → 禅道凭据没填或已失效，点右上角「设置」重填并保存。

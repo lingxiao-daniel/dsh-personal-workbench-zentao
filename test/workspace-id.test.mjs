@@ -88,3 +88,27 @@ test('WORKSPACES 服务句柄真的被接线（不是恒 null）', () => {
   assert.match(client, /let WORKSPACES = null/, '应有声明')
   assert.match(client, /WORKSPACES = lookupService\('workspaces'\)/, '必须有赋值，否则恒为 null')
 })
+
+test('DSH 0.4 工作区存储域 v3：不再用 workspace.path / workspace.status()', () => {
+  // 0.4.0 起 Workspace 实体改为持有 environment：path 与 status() 均被移除，
+  // 主目录只能从 registry.environments.mainDirectory(defaultEnvironmentId) 读。
+  // 一旦有人把旧写法写回来，这里就红——比等到「转为会话」列表坏掉才发现便宜得多。
+  assert.doesNotMatch(index, /workspace\.status\s*\(/, 'workspace.status() 在 0.4 已移除')
+  assert.doesNotMatch(index, /workspace\.path\b/, 'workspace.path 在 0.4 已移除')
+  assert.match(index, /workspaceMainDirectory\s*\(/, '应通过 workspaceMainDirectory helper 读主目录')
+  assert.match(
+    index,
+    /environments\?\.mainDirectory\?\.\(/,
+    '应走 registry.environments.mainDirectory(defaultEnvironmentId)',
+  )
+})
+
+test('engines.dsh 放行 0.4 线、挡住 0.3 与 0.5', () => {
+  // 升级到 0.4.0-rc.1 后，旧的 `>=0.2.2-rc.5 <0.4.0-0` 会把新 Desktop 拒载，
+  // 症状是左侧栏插件面板整块消失（bundle 被 incompatible-version 拦掉）。
+  const manifest = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'))
+  const range = manifest?.engines?.dsh
+  assert.ok(typeof range === 'string' && range !== '', 'package.json 应声明 engines.dsh')
+  assert.doesNotMatch(range, /<\s*0\.4\.0-0/, '不能再用上界挡住 0.4 线')
+  assert.match(range, /0\.4\.0-rc\.1/, '下界应精确拷当前运行版本（含 prerelease 后缀）')
+})

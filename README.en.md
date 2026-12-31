@@ -227,7 +227,7 @@ sent to Zentao**.
 | Item | Requirement |
 |---|---|
 | Node.js | **≥ 24** (the plugin uses the built-in `node:sqlite`) |
-| DSH | `>=0.2.2-rc.5 <0.4.0-0` (declared in `engines.dsh`; covers 0.2.x and 0.3.x) |
+| DSH | `^0.4.0-rc.1` (declared in `engines.dsh`; covers the 0.4.x line) |
 | Zentao | OpenAPI v2 support (generally 16+) |
 
 ### Install
@@ -334,7 +334,7 @@ into a different profile.
 → Upgrade Node; check with `node -v`.
 
 **Install refused because the DSH version does not satisfy**
-→ `engines.dsh` is pinned to `>=0.2.2-rc.5 <0.4.0-0` (both 0.2.x and 0.3.x are accepted).
+→ `engines.dsh` is pinned to `^0.4.0-rc.1` (the whole 0.4.x line is accepted).
 
 **The page opens but the list is empty and returns 401**
 → Zentao credentials are missing or expired; reopen "Settings" and save them again.

@@ -17,7 +17,7 @@
 | 项 | 要求 |
 |---|---|
 | Node.js | **≥ 24**（插件用内置 `node:sqlite` 存线下任务，低版本会报错） |
-| DSH | **0.2.2-rc.5 ~ 0.3.x**（`engines.dsh` 已声明，不满足会被直接拒绝安装） |
+| DSH | **0.4.0-rc.1 ~ 0.4.x**（`engines.dsh` 已声明，不满足会被直接拒绝安装） |
 | 禅道 | 支持 OpenAPI v2（一般是 16+，地址填到 `api.php/v2` 为止） |
 
 ### 安装步骤
@@ -80,7 +80,7 @@ dsh plugin --profile web add ./workspace-dsh-personal-workbench-<新版本>.tgz
 → 升级 Node。`node -v` 看一下版本。
 
 **安装被拒绝，说 DSH 版本不满足**
-→ 你的 DSH 太新或太旧。`engines.dsh` 限定在 `>=0.2.2-rc.5 <0.4.0-0`（0.2.x 与 0.3.x 均可）。
+→ 你的 DSH 太新或太旧。`engines.dsh` 限定在 `^0.4.0-rc.1`（0.4.x 线均可）。
 
 **页面能开但列表空、报 401**
 → 禅道凭据没填或已失效，点右上角「设置」重填并保存。

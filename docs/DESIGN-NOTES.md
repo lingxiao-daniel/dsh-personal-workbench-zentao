@@ -1211,3 +1211,157 @@ connectBlank(workspaceId, reuse) {
 > `workspaces`（客户端 RPC 投影）名字像、概念同源，但字段集不同。
 > 传错字段时的报错被 catch 吞掉后，只会剩下一个含糊的降级提示。
 > 遇到"环境不支持"这类提示时，先怀疑自己传错了参数。
+
+### 「转为会话」两个连环坑：目录选择器与缺陷图片
+
+**实测故障（2026-12-30，DSH 0.3.0-rc.3）**：弹窗里点「新建工作区」报
+`directory picker failed: directoryPicker.pick needs the native capability;
+the composed picker serves "browse"`；另据用户反馈，转会话后缺陷里的截图
+没有跟过去。
+
+#### 一、目录选择器：`trustedHosts` 把选择器解析成了 `browse`
+
+**根因链**（全部在 asar 实证）：
+
+1. DSH NEXT 启动时把 LAN 地址写进 profile 的
+   `desktop-next.runtime.patch.json` → `connection.trustedHosts`
+   → `connection.allowsRemoteAuthorities = true`；
+2. `resolveDirectoryPickerBackend`（搜该函数名）看到远程授权被允许，
+   返回 `browse`；
+3. wire 上的 `directoryPicker/pick` 只服务 `native` capability
+   （`requireCapability` 处直接拒绝），于是必炸。
+
+桌面壳自己的窗口走 preload 桥 `__DSH_DIRECTORY_PICKER__`，不经 wire，
+所以官方界面一直正常——只有插件面板（浏览器半部）踩中。
+
+**修法**：不用 `pickDirectory()`，改用 browse 原语自建 `DirectoryBrowser`：
+
+- `uiWorkspace.listDirectory(path?, signal)` → `{path, home, crumbs, entries, truncated}`；
+- `uiWorkspace.createDirectory(path, name)` → 新目录绝对路径；
+- 面包屑导航 + 子目录列表 + 新建文件夹 + 「用此目录」，入口按钮以
+  `listDirectory` 存在为条件（没有该服务时整个按钮不出现）。
+
+附带收益：远程浏览器场景（官方 browse 流程）同样适用，不再依赖宿主交互形态。
+
+回归测试：`test/session-state.test.mjs` 既有断言 +
+`test/client-smoke.test.mjs`（DirectoryBrowser 结构、不再出现
+`pickDirectory()` 调用、双语文案）。
+
+#### 二、缺陷图片带不进会话：附件挂载走不通，改为「落盘 + 路径清单」
+
+**先排除了两条看起来更简单的路**：
+
+1. **`startSession` 带附件**：`DraftInitializationOptions` 只有
+   `prompt` / `whenDraftExists` / `clearPreviousDraft`，类型注释明说
+   "attachments remain under their existing owner"——startSession 无法带附件；
+2. **提示词里贴插件代理 URL**：`/zentao-panel/api/image` 被包装 handler 的
+   `requestRejection`（连接信任检查 + 浏览器会话认证）拦截，
+   **实测无 Cookie 请求 401**——会话进程不是浏览器，读不了这个路由。
+
+**选定通道**：创建会话时，Host 用禅道 token 把缺陷相关图片
+（步骤内嵌 `stepImages` + 评论内嵌 `commentImages` + 评论图片附件，
+按文件 ID 去重）下载后写进**所选工作区**的 `.dsh-zentao/bug-<id>/`，
+提示词末尾追加 `![截图](绝对路径)` 清单。会话一定能读磁盘路径。
+
+实现要点：
+
+- 导出是**独立函数** `exportBugAssets(client, id, dir, assetsDir)`（index.js），
+  路由直接调它——测试的假 client 与线上走**同一份**实现；
+- 目录优先工作区，写不进（目录消失/只读）自动兜底到插件数据目录；
+  `exportRoot` 的探针目录与返回目录必须**同一个**（早期拼错目录导致
+  writeFile ENOENT，测试已锁）；
+- 单图下载失败不整单失败：失败项进 `skipped`（带原因），提示词如实标注
+  "以下文件未能导出"；
+- **导出失败绝不阻断创建**（catch 在导出块内消化，不进外层 catch）；
+  同理非图片附件不下载，只在提示词列清单（名字 + 编号）；
+- `startSession` 的 prompt 是 `let text`，导出完成后追加清单**再**打开会话——
+  顺序错了会话拿到的就是没有图的旧文本（测试锁定了先后）。
+
+残留限制：图片落盘是**快照**，转会话后禅道上的图更新不会同步；每张图上限
+20MB（与代理一致）；非图片附件不落盘（会话里只能看到清单，需要时用户自己下载）。
+
+回归测试：`test/bug-assets.test.mjs`（7 项：路由校验/命名/去重/失败降级/兜底）
++ `test/session-assets.test.mjs`（6 项：提示词追加层/顺序锁定/失败不阻断/i18n）。
+
+#### 三、目录浏览器只能在 C: 选：home 起步没有跨盘入口
+
+**用户实测反馈（2026-12-30）**：新建工作区的内置浏览器里只能看到 C:\ 下的目录，
+D:/E: 盘到不了。
+
+**根因**：不在 DSH——asar 实证宿主 browse 后端对 `list`/`createDirectory`
+的唯一限制是 `fullyQualified(path)`，其正则明确接受 `[A-Za-z]:[\\/]`，
+任意盘根都是合法入口，**没有根目录牢笼**。限制在插件自己的
+`DirectoryBrowser`：无参 `listDirectory()` 从宿主 home（C:\Users\<用户名>）起步，
+面包屑/「上一级」沿 crumbs 只能走到本盘根，没有"其他盘"的概念。
+
+**修法**：
+
+1. Host 新增 `GET /zentao-panel/api/drives`：对 `A:\`..`Z:\` 逐个
+   `fs.promises.access` 探测（纯 Node 标准库；wmic/fsutil 在精简宿主里
+   可能缺失或被策略拦截；实测 C/D/E 正确返回，不存在/不可用的盘抛错跳过）。
+   非 Windows 返回空数组——POSIX 的 `/` 就是根，home 一路「上一级」可达。
+2. `DirectoryBrowser` 顶部加**盘符行**：点任意盘直接列该盘根目录
+   （`load('D:\\')`，fullyQualified 合法）。当前所在盘高亮。
+   探测失败不报错——盘符行整个不渲染，降级到手动输入。
+3. 加**手动路径输入框**（Enter 或「跳转」）：防探测不到的特殊挂载点/
+   网络盘；宿主会校验 fullyQualified，非法路径如实报错。
+
+回归测试：`test/bug-assets.test.mjs`（drives 路由：win32 非空且形如
+`X:\`、POSIX 空数组）+ `test/session-assets.test.mjs`（盘符行条件渲染、
+点盘符列盘根、降级路径、手动跳转、双语文案）。
+
+#### 四、自测（不靠手点）又抓出四个问题
+
+用户要求"不手动验证，靠源码分析 + 自测"。写了一次性探针脚本（跑完即删）
+把组件里的纯逻辑抽出来在真实本机跑，抓到四个真问题：
+
+| # | 问题 | 证据 | 修法 |
+|---|---|---|---|
+| 1 | **盘符高亮失效**：在 `C:\Users\<用户名>` 子目录里浏览时 `C:\` 按钮**不亮** | 用精确相等 `current === drive.path` 比较，只有正处盘根才亮 | 改成**盘根前缀**判断（比较盘符字母 + `^[A-Z]:\\?$` 校验），并补一行「（当前：C 盘）」文字说明 |
+| 2 | **错误文案是英文原文**：未写全的路径（如 `work`）会让用户读到 `directory browse failed: directory-unreadable: cannot list "work": not a fully qualified path` | 宿主的 `DirectoryBrowseError.message` 直接 `setErr` | 加 `explainError()`：识别 "not a fully qualified path" 给中文提示，其余保留原文（便于排查） |
+| 3 | **跳转输入框不清空**：成功跳到新目录后，输入框仍留着上次路径，与实际目录脱节 | `setPathDraft` 只有 onChange 一处调用 | `load()` 返回成/败布尔；**成功才清空**，失败保留供修改 |
+| 4 | **目录截断被静默忽略**：宿主 `maxEntries` 默认 1000，超出置 `truncated: true`，组件完全没读 → 用户以为"就这些" | 全文件搜 `truncated` 只在注释里出现 | 读 `listing.truncated`，为真时显示「子文件夹过多，仅显示前 1000 个」 |
+
+> 方法上的收获：**盘符探测耗时 ~1-4ms**（重复 5 次实测），
+> 同步 `fs.promises.access` 探测 26 个字母完全够快，不需要缓存或异步化。
+> 另外实测本机常见目录的子目录数（如 C:\ 14、C:\Windows 85）
+> 远低于 1000，所以第 4 项是**防御性**修复，不是当前必现问题。
+
+`.dsh-zentao` 导出链路另做了端到端自测（真实写盘）：去重、附件原名、
+幂等（重复导出 mtime 不变）、内容一致、兜底目录（用不存在的 `Q:\` 触发，
+确认落到插件数据目录）全部通过。
+
+回归测试新增 4 项（`test/session-assets.test.mjs`，含 `sameDrive` 真值表
+——直接切真实源码执行，不是抄一份实现）。
+
+#### 五、最严重的一个：提示词里的图片路径被 Markdown 转义吃掉（100% 命中）
+
+上一轮自测时我已经发现"反斜杠路径在 Markdown 里有风险"，但当时只写了
+分析、**没有修复就交付了**。这一轮补上，并用 DSH 同源的 **micromark**
+（profile 的 `node_modules/mdast-util-from-markdown`）对真实产物做了解析实证。
+
+**实证结果**（不是推断）：
+
+| 生成的 Markdown | micromark 解析出的图片 url | 结论 |
+|---|---|---|
+| `![](E:\demo\.dsh-zentao\11.png)` | `E:\demo.dsh-zentao\11.png` | ❌ `\.` 被当转义，反斜杠**被吃掉** |
+| `![](E:/works/demo/.dsh-zentao/11.png)` | 原样保留 | ✅ |
+| `![](C:/Program Files/x/1.png)` | （解析不出 image） | ❌ 含空格的裸目标整条失效 |
+| `![](<C:/Program Files/x/1.png>)` | 原样保留 | ✅ 尖括号才保住 |
+
+命中的是**我们自己的目录名** `.dsh-zentao`：`\.` 正好是合法转义序列
+（`.` 是 ASCII 标点），所以**每一张导出图**的路径都被改写，
+指向不存在的文件。
+
+**修法**：新增 `markdownImageTarget(path)`，做两件事（都有实证支撑）：
+
+1. 反斜杠 → 正斜杠（`\` → `/`）；
+2. 用 `<…>` 包裹目标（含空格路径必需，无空格也兼容）。
+
+不做 URL 编码：DSH 的 `fileMediaUrl` 自己会 `encodeURIComponent`，
+提前编码会变成二次编码（`%2520`）。同时确认 DSH 的路径判定
+`/^[A-Za-z]:[/\\]/` 接受正斜杠形式，所以修复后仍能被识别为本地图片。
+
+> 回归测试里有一条**不依赖外部解析器**的核心守卫：断言生成的提示词
+> 产物里**不含任何反斜杠**。换机器、换解析器都成立，比"用某个库解析
+> 一遍"更稳；micromark 实证那条作为补充（拿不到解析器时明确跳过）。

@@ -8,8 +8,9 @@
  * 为什么不让前端直连禅道：token 必须留在 Host 侧，浏览器同源请求也避开了 CORS。
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve, sep } from 'node:path'
 import { homedir } from 'node:os'
 
 // ---- 测试工作台扩展（本地 fork 追加） ----
@@ -43,6 +44,14 @@ const IMAGE_PREFIX = `${ROUTE_PREFIX}/image`
 /** 单张图片代理的体积上限（字节），避免把大文件塞进内存。 */
 const IMAGE_MAX_BYTES = 20 * 1024 * 1024
 /**
+ * 「转为会话」导出图片的落盘目录名（所选工作区下的隐藏目录）。
+ *
+ * 为什么不直接让会话读图片代理：插件路由带「连接信任检查 + 回环校验」，
+ * 只放行携带浏览器会话的请求（实测无 Cookie 请求 401）；会话进程不是浏览器。
+ * 文件落到磁盘、提示词里给绝对路径，是会话一定能读的通道。
+ */
+const ASSETS_DIR_NAME = '.dsh-zentao'
+/**
  * 允许代理的图片类型（禅道 file-read 返回 image/png 等）。
  * 只放行不会执行脚本的位图：SVG 能带 <script>，一旦从本插件的同源地址吐出去，
  * 就等于在已登录的 DSH 源上执行任意脚本，所以直接不放行。
@@ -65,6 +74,13 @@ const MIME_BY_EXTENSION = {
   bmp: 'image/bmp',
   avif: 'image/avif',
 }
+/** MIME → 扩展名反查：导出图片命名用。注意 jpeg 有两个合法扩展名，反查只取 jpg（历史上禅道文件名两者都有，取更常见的 jpg）。 */
+export const EXT_BY_MIME = Object.fromEntries(
+  Object.entries(MIME_BY_EXTENSION)
+    // 反向遍历（jpeg 在 jpg 之后出现），保留先写入的 jpg。
+    .reverse()
+    .map(([extension, mime]) => [mime, extension]),
+)
 /** 单次禅道请求超时（毫秒）。 */
 const REQUEST_TIMEOUT_MS = 60000
 /** 「我的待办」聚合结果缓存时长（毫秒），避免每次刷新打十几次禅道。 */
@@ -715,6 +731,163 @@ function readJsonBody(req) {
   })
 }
 
+/**
+ * 把禅道文件 ID 落成安全的文件名：`<id>.<ext>`（默认 png）。
+ * 只做「白名单扩展名 + 固定模式」，不信任禅道侧的原始文件名，防路径穿越。
+ * @param {string|number} fileId - 禅道文件 ID（纯数字）。
+ * @param {string} contentType - `fileBinary` 判定出的 MIME。
+ */
+function assetFileName(fileId, contentType) {
+  const extension = EXT_BY_MIME[String(contentType ?? '').toLowerCase()] ?? 'png'
+  return `${String(fileId).replace(/\D+/g, '') || '0'}.${extension}`
+}
+
+/**
+ * 把文件安全地写到目录里：
+ * - 文件名只允许字母数字点下划线连字符与中文，其余替换成下划线（防穿越/非法字符）；
+ * - 目标已存在且内容相同则跳过（幂等：同一缺陷反复转会话不会重复下载）。
+ * @param {string} dir - 目标目录。
+ * @param {string} name - 期望文件名。
+ * @param {Buffer} body - 内容。
+ * @returns {Promise<string>} 实际写出的绝对路径。
+ */
+async function writeAsset(dir, name, body) {
+  const safeName =
+    String(name ?? '')
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim() || 'file'
+  // 防穿越兜底：join 后必须仍在 dir 里。
+  const target = join(dir, safeName)
+  const resolvedDir = resolve(dir)
+  const resolvedTarget = resolve(target)
+  if (!resolvedTarget.startsWith(resolvedDir + sep)) {
+    throw Object.assign(new Error(`非法的文件名：${safeName}`), { status: 400 })
+  }
+  try {
+    const existing = await readFile(resolvedTarget)
+    if (existing.equals(body)) return resolvedTarget
+  } catch {
+    /* 不存在即首次写入 */
+  }
+  // 目录不存在时自动补建（exportRoot 已建过，这里只是兜底，recursive 幂等）。
+  mkdirSync(resolve(dir), { recursive: true })
+  await writeFile(resolvedTarget, body)
+  return resolvedTarget
+}
+
+/**
+ * 枚举本机盘符（Windows）。
+ *
+ * 为什么不用 wmic/fsutil：两者在精简宿主里可能缺失或被策略拦截；
+ * 对 `X:\` 逐个 fs access 探测是纯 Node 标准库做法（实测 C/D/E 正确返回，
+ * 不存在的盘符会抛错被跳过）。非 Windows 平台返回空数组——
+ * POSIX 下 `/` 就是根，浏览器组件从 home 一路「上一级」即可达根，不需要盘符行。
+ * @returns {Promise<Array<{ path: string, label: string }>>}
+ */
+async function listDrives() {
+  if (process.platform !== 'win32') return []
+  const { access } = await import('node:fs/promises')
+  const drives = []
+  for (let code = 65; code <= 90; code++) {
+    const path = `${String.fromCharCode(code)}:\\`
+    try {
+      await access(path)
+      drives.push({ path, label: path })
+    } catch {
+      /* 盘符不存在（或光驱空），跳过 */
+    }
+  }
+  return drives
+}
+
+/**
+ * 「转为会话」的图片落盘（独立函数版，吃任意提供 `bug` / `fileBinary` 的 client，
+ * 路由直接调它——测试的假 client 也走**同一份**真实实现）。
+ *
+ * 把缺陷相关图片（重现步骤内嵌 + 评论内嵌 + 评论图片附件）下载并写到
+ * `dir/bug-<id>/`（或插件数据目录兜底），返回可直接写进提示词的路径清单。
+ *
+ * 为什么由 Host 做而不是前端拿代理 URL：代理路由只放行携带浏览器会话的请求
+ * （requestRejection + 回环校验，实测无 Cookie 即 401），会话进程读不到；
+ * 而 Host 持有禅道 token，可以真实取图落盘，提示词里的本地路径会话一定能读。
+ *
+ * @param {any} client - 禅道客户端（需要 bug(id) 与 fileBinary(id)）。
+ * @param {number} id - 缺陷 ID。
+ * @param {string} [dir] - 目标目录（前端所选工作区路径）；空/非法用插件数据目录。
+ * @param {string} [assetsDir] - 插件数据目录（兜底根）。
+ * @returns {Promise<{ images: Array<{ id: string, path: string, name: string }>, skipped: Array<{ id: string, title: string, reason: string }>, dir: string }>}
+ */
+async function exportBugAssets(client, id, dir, assetsDir) {
+  const bug = await client.bug(id)
+  /** 去重的下载清单：key 是文件 ID（同图在步骤/评论/附件重复出现只下一次）。 */
+  const wanted = new Map()
+  for (const image of Array.isArray(bug.stepImages) ? bug.stepImages : []) {
+    if (String(image.id ?? '') !== '') wanted.set(String(image.id), { id: String(image.id), name: '', reason: 'step' })
+  }
+  for (const action of Array.isArray(bug.actions) ? bug.actions : []) {
+    for (const image of Array.isArray(action.commentImages) ? action.commentImages : []) {
+      if (String(image.id ?? '') !== '' && !wanted.has(String(image.id))) {
+        wanted.set(String(image.id), { id: String(image.id), name: '', reason: 'comment' })
+      }
+    }
+    for (const file of Array.isArray(action.files) ? action.files : []) {
+      // normalizeAction 只给图片附件生成 url（非图会是 415），所以 url 非空即图片。
+      if (Number(file.id ?? 0) > 0 && String(file.url ?? '') !== '' && !wanted.has(String(file.id))) {
+        wanted.set(String(file.id), { id: String(file.id), name: String(file.title ?? ''), reason: 'attachment' })
+      }
+    }
+  }
+  const root = await exportRoot(client, dir, `bug-${Number(id) || 0}`, assetsDir)
+  const images = []
+  const skipped = []
+  for (const entry of wanted.values()) {
+    try {
+      const resource = await client.fileBinary(entry.id)
+      // 附件带原始文件名（更可读）；内嵌图没有可靠文件名，用 id 命名。
+      const name = entry.name !== '' ? entry.name : assetFileName(entry.id, resource.contentType)
+      const path = await writeAsset(root, name, resource.body)
+      images.push({ id: entry.id, path, name })
+    } catch (problem) {
+      // 单图失败不整单失败：记下原因让提示词如实说"这张没带过去"。
+      skipped.push({ id: entry.id, title: entry.name || `#${entry.id}`, reason: problem instanceof Error ? problem.message : String(problem) })
+    }
+  }
+  return { images, skipped, dir: root }
+}
+
+/**
+ * 导出根目录：优先用前端所选工作区下的 `.dsh-zentao/`，写不进（目录不存在/不可写）退回
+ * 插件数据目录 `.dsh-zentao/`。创建失败直接抛，调用方转成 5xx 提示。
+ * @param {any} client - 禅道客户端（取 assetsDir 兜底）。
+ * @param {string} [dir] - 前端所选工作区路径。
+ * @param {string} [subdir] - 子目录名（bug-<id>）。
+ * @param {string} [fallbackRoot] - 兜底数据目录。
+ */
+async function exportRoot(client, dir, subdir, fallbackRoot) {
+  /** 统一拼目标目录（usable 探测与返回值必须指向**同一个**目录）。 */
+  const targetOf = (candidate) => join(candidate, ASSETS_DIR_NAME, subdir ?? '')
+  /** 校验一个候选根：能 mkdirSync 且能写出探针文件才算可用。 */
+  const usable = (candidate) => {
+    try {
+      const target = targetOf(candidate)
+      mkdirSync(target, { recursive: true })
+      const probe = join(target, '.probe')
+      writeFileSync(probe, 'ok')
+      unlinkSync(probe)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const wanted = String(dir ?? '').trim()
+  if (wanted !== '' && usable(wanted)) return targetOf(wanted)
+  // 前端目录不可用时兜底到插件数据目录——图片不能静默消失。
+  const fallback = String(fallbackRoot ?? client.assetsDir ?? '').trim()
+  if (fallback !== '' && usable(fallback)) return targetOf(fallback)
+  throw Object.assign(new Error('无法创建导出目录（所选工作区与插件数据目录都不可写）'), { status: 500 })
+}
+
 class ZentaoClient {
   /**
    * @param {{ baseUrl?: string, account?: string, password?: string }} config - 插件配置。
@@ -727,6 +900,11 @@ class ZentaoClient {
   constructor(config, store, workbench) {
     /** @type {AccountStore | undefined} 凭据存储（临时探测客户端不传）。 */
     this.store = store
+    /**
+     * 导出兜底目录（config.dataDir）。前端没选工作区/前端目录写入失败时，
+     * 图片落到这里，提示词仍给出可读的绝对路径——宁可降级也不静默丢图。
+     */
+    this.assetsDir = resolveDataDir(config)
     /** @type {WorkbenchStore | undefined} 工作台存储（参与台账 / 缓存）。 */
     this.workbench = workbench
     /** @type {{ baseUrl: string, account: string, password: string }} */
@@ -2549,6 +2727,15 @@ class ZentaoClient {
   }
 
   /**
+   * 「转为会话」的图片落盘（委托独立函数；保留方法形态便于真实客户端调用）。
+   * @param {number} id - 缺陷 ID。
+   * @param {string} [dir] - 目标目录（前端所选工作区路径）；空/非法用插件数据目录。
+   */
+  async exportBugAssets(id, dir) {
+    return exportBugAssets(this, id, dir, this.assetsDir)
+  }
+
+  /**
    * 「我的待办」聚合结果。
    *
    * 默认走缓存（新鲜直接返回；过期但在 1 小时内先回旧数据再后台刷新），
@@ -4118,6 +4305,30 @@ function buildRoutes(client, ctx, store) {
     },
     {
       kind: 'exact',
+      path: `${ROUTE_PREFIX}/bug-assets`,
+      handler: handler(async (url, req) => {
+        if ((req?.method ?? 'GET').toUpperCase() !== 'POST') {
+          throw Object.assign(new Error('method not allowed'), { status: 405 })
+        }
+        // 不用 numberParam：它抛裸 Error（无 status），会被统一转成 502；
+        // 参数错误应如实回 400，让前端看到「参数没传对」而不是「禅道挂了」。
+        const id = Number(url.searchParams.get('id'))
+        if (!Number.isFinite(id) || id <= 0) {
+          throw Object.assign(new Error('缺少或非法的参数 id'), { status: 400 })
+        }
+        const body = await readJsonBody(req)
+        const dir = String(body?.dir ?? '').trim()
+        const result = await exportBugAssets(client, id, dir, client.assetsDir)
+        return { assets: result }
+      }),
+    },
+    {
+      kind: 'exact',
+      path: `${ROUTE_PREFIX}/drives`,
+      handler: handler(async () => ({ drives: await listDrives() })),
+    },
+    {
+      kind: 'exact',
       path: `${ROUTE_PREFIX}/task`,
       handler: handler(async (url) => ({ task: await client.task(numberParam(url, 'id')) })),
     },
@@ -4523,6 +4734,11 @@ export {
   toFileId,
   looksLikeImage,
   buildRoutes,
+  // 「转为会话」图片落盘（导出路由测试用）。
+  assetFileName,
+  writeAsset,
+  exportBugAssets,
+  listDrives,
   ZentaoClient,
   // 凭据存储：批次 5 起它还要管网页端 cookie，测试需要直接验证
   // "cookie 读得出来但不被任何路由回传"。

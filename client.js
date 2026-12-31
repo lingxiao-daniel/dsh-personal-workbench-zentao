@@ -71,6 +71,28 @@ window.__ModuleLoader__.load({
       'session.creating': '创建中…',
       'session.newWorkspace': '新建工作区',
       'session.pickDir': '选择目录…',
+      'session.dirBrowserTitle': '选择工作区目录',
+      'session.dirCreateFolder': '新建文件夹',
+      'session.dirFolderName': '文件夹名…',
+      'session.dirUseThis': '用此目录',
+      'session.dirUp': '上一级',
+      'session.dirLoading': '读取目录…',
+      'session.dirEmpty': '此目录没有子目录（可直接用当前目录）',
+      'session.dirCreateFailed': '新建文件夹失败',
+      'session.dirNoService': '这个环境不支持浏览目录',
+      'session.dirDrives': '磁盘',
+      'session.dirDrivesUnavailable': '磁盘列表不可用（可手动输入完整路径）',
+      'session.dirJump': '跳转',
+      'session.dirPathPlaceholder': '完整路径，如 D:\\work\\repo',
+      'session.dirTruncated': '此目录子文件夹过多，仅显示前 1000 个',
+      'session.dirBadPath': '路径无效，请填写完整路径（如 D:\\work）',
+      'session.exportingAssets': '正在把缺陷图片导出到工作区…',
+      'session.exportFailed': '图片导出失败（会话照常创建，图片没带过去）',
+      'session.exportedImages': '相关截图已导出到所选工作区，路径见提示词末尾。',
+      'session.exportedFallback': '所选工作区不可写，图片导到了插件数据目录（路径见提示词末尾）。',
+      'session.promptImages': '相关截图',
+      'session.promptAttachments': '附件清单',
+      'session.promptMissing': '（以下文件未能导出）',
       'session.missing': '目录不存在',
       'session.empty': '还没有工作区',
       'session.search': '搜索工作区',
@@ -481,6 +503,28 @@ window.__ModuleLoader__.load({
       'session.creating': 'Creating…',
       'session.newWorkspace': 'New workspace',
       'session.pickDir': 'Choose folder…',
+      'session.dirBrowserTitle': 'Choose the workspace folder',
+      'session.dirCreateFolder': 'New folder',
+      'session.dirFolderName': 'Folder name…',
+      'session.dirUseThis': 'Use this folder',
+      'session.dirUp': 'Up one level',
+      'session.dirLoading': 'Reading directory…',
+      'session.dirEmpty': 'No subfolders here (you can still use this folder)',
+      'session.dirCreateFailed': 'Could not create the folder',
+      'session.dirNoService': 'Browsing folders is not supported here',
+      'session.dirDrives': 'Drives',
+      'session.dirDrivesUnavailable': 'Drive list unavailable (type a full path instead)',
+      'session.dirJump': 'Go',
+      'session.dirPathPlaceholder': 'Full path, e.g. D:\\work\\repo',
+      'session.dirTruncated': 'Too many subfolders here; showing the first 1000 only',
+      'session.dirBadPath': 'Invalid path — use a full path such as D:\\work',
+      'session.exportingAssets': 'Exporting bug images to the workspace…',
+      'session.exportFailed': 'Image export failed (the session was still created, without the images)',
+      'session.exportedImages': 'Bug images were exported into the selected workspace; see the paths at the end of the prompt.',
+      'session.exportedFallback': 'The selected workspace is not writable, so images went to the plugin data directory (see the end of the prompt).',
+      'session.promptImages': 'Bug images',
+      'session.promptAttachments': 'Attachments',
+      'session.promptMissing': '(the following files could not be exported)',
       'session.missing': 'Folder missing',
       'session.empty': 'No workspaces yet',
       'session.search': 'Search workspaces',
@@ -3939,6 +3983,62 @@ window.__ModuleLoader__.load({
       return parts.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'
     }
 
+    /**
+     * 把本地绝对路径写成 Markdown 图片目标。
+     *
+     * **两处都必须做，都有实证**（用 DSH 同源的 micromark 解析真实产物）：
+     *
+     * 1. **反斜杠换正斜杠**：`E:\demo\.dsh-zentao\x.png` 会被 CommonMark
+     *    按「反斜杠转义」解析成 `E:\demo.dsh-zentao\x.png`——`\.` 是合法转义，
+     *    反斜杠被吃掉，路径指向不存在的文件。我们的目录名恰好是 `.dsh-zentao`，
+     *    **每一张导出图都命中**。正斜杠形式则逐字符保留。
+     * 2. **尖括号包裹目标**：路径含空格（如 `C:\Program Files\…`）时，
+     *    裸目标会被解析成 `undefined`（整条图片语法失效）；`<…>` 形式正常保留。
+     *
+     * DSH 的 `fileMediaUrl` 认 Windows 形态的绝对路径（`/^[A-Za-z]:[/\\]/`），
+     * 正斜杠同样满足；URL 编码由它自己 `encodeURIComponent` 处理，这里不做编码，
+     * 免得把 `%20` 二次编码成 `%2520`。
+     *
+     * @param {string} path - 导出后的本地绝对路径。
+     * @returns {string} 可直接放进 `![](…)` 的目标（已含尖括号）。
+     */
+    function markdownImageTarget(path) {
+      const normalized = String(path ?? '').replace(/\\/g, '/')
+      return '<' + normalized + '>'
+    }
+
+    /**
+     * 把导出结果（images/skipped/attachments）追加成提示词末尾的清单。
+     *
+     * 为什么单独一个函数：sessionPrompt 在「打开弹窗」和「拿到 baseUrl」两个时机
+     * 各生成一次；导出清单只在创建前生成一次，两者不能互相覆盖。
+     *
+     * @param {string} prompt - 当前提示词。
+     * @param {t} t - 文案函数。
+     * @param {{ images?: any[], skipped?: any[], attachments?: any[] }} assets - 导出结果。
+     * @returns {string} 追加后的提示词（无可追加内容时原样返回）。
+     */
+    function appendAssetSections(prompt, t, assets) {
+      const images = Array.isArray(assets?.images) ? assets.images : []
+      const skipped = Array.isArray(assets?.skipped) ? assets.skipped : []
+      const attachments = Array.isArray(assets?.attachments) ? assets.attachments : []
+      if (images.length === 0 && skipped.length === 0 && attachments.length === 0) return prompt
+      const lines = ['']
+      if (images.length > 0) {
+        lines.push('## ' + t('session.promptImages'))
+        for (const image of images) lines.push(`- ![截图](${markdownImageTarget(image.path)})（${image.name}）`)
+      }
+      if (skipped.length > 0) {
+        lines.push('', t('session.promptMissing'))
+        for (const entry of skipped) lines.push(`- ${entry.title}：${entry.reason}`)
+      }
+      if (attachments.length > 0) {
+        lines.push('', '## ' + t('session.promptAttachments'))
+        for (const file of attachments) lines.push(`- ${file.title}（#${file.id}）`)
+      }
+      return String(prompt).replace(/\n{3,}/g, '\n\n').trimEnd() + '\n' + lines.join('\n').replace(/\n{3,}/g, '\n\n') + '\n'
+    }
+
     /** 复制到剪贴板（新建会话不可用时的兜底）。 */
     async function copyText(text) {
       try {
@@ -3947,6 +4047,383 @@ window.__ModuleLoader__.load({
       } catch {
         return false
       }
+    }
+
+    /**
+     * 收集缺陷的附件清单（名字 + 编号，写进提示词让会话知道有什么可问）。
+     *
+     * 口径与 Host 导出一致：图片附件会落盘，所以**不**在这里重复列图片
+     * （清单只列 Host 判定的非图片文件，图片走 images 路径段）。
+     *
+     * @param {any} item - 缺陷对象（详情口径，含 actions）。
+     * @param {Set<string>} exportedIds - 已落盘的文件 ID（这些不进附件清单）。
+     */
+    function collectAttachments(item, exportedIds) {
+      const out = []
+      const seen = new Set()
+      for (const action of Array.isArray(item?.actions) ? item.actions : []) {
+        for (const file of Array.isArray(action?.files) ? action.files : []) {
+          const id = String(file.id ?? '')
+          if (id === '' || id === '0' || seen.has(id) || exportedIds.has(id)) continue
+          if (String(file.url ?? '') !== '') continue
+          seen.add(id)
+          out.push({ id, title: String(file.title ?? `#${id}`) })
+        }
+      }
+      return out
+    }
+
+    /**
+     * 内置目录浏览器：在弹窗内逐级浏览目录，选一个作为新工作区的目录。
+     *
+     * 为什么不用系统的 `pickDirectory()`：DSH NEXT 会把 LAN 地址写进
+     * `connection.trustedHosts`（为了让局域网设备以后能访问），自适应目录
+     * 选择器因此解析为 `browse`——而 wire 上的 `directoryPicker/pick` 只服务
+     * `native` capability，必然被拒（实测报错见 DESIGN-NOTES）。
+     * `listDirectory` / `createDirectory` 正是 browse 原语，本机可用。
+     *
+     * 另一个好处：远程浏览器场景（官方 browse 流程）同样适用，不再依赖
+     * 宿主的交互形态。
+     */
+    function DirectoryBrowser({ t, onPick, onCancel }) {
+      /** 当前目录信息：{path, home, crumbs, entries, truncated}。 */
+      const [listing, setListing] = useState(null)
+      const [phase, setPhase] = useState('loading')
+      const [err, setErr] = useState('')
+      const [folderName, setFolderName] = useState('')
+      const [creating, setCreating] = useState(false)
+      /**
+       * 盘符行（Windows）：home 只在一个盘里，「上一级」走到盘根就到头，
+       * 没有这行就永远到不了其他盘（用户实测反馈）。探测失败不报错——
+       * 还有手动路径输入兜底。
+       */
+      const [drives, setDrives] = useState([])
+      const [drivesPhase, setDrivesPhase] = useState('loading')
+      const [pathDraft, setPathDraft] = useState('')
+
+      /**
+       * 目录浏览错误 → 用户看得懂的中文。
+       *
+       * 宿主抛的是 `DirectoryBrowseError`，message 形如
+       * `directory browse failed: directory-unreadable: cannot list "work": not a fully qualified path`
+       * —— 普通用户读到这串英文不知所以，而绝大多数错误就是"路径没写全"。
+       * 因此识别出这一类给专门文案，其余保留原文（便于排查）。
+       */
+      const explainError = (problem) => {
+        const raw = problem instanceof Error ? problem.message : String(problem)
+        if (/not a fully qualified path/i.test(raw)) return t('session.dirBadPath')
+        return raw
+      }
+
+      const load = async (path) => {
+        setPhase('loading')
+        setErr('')
+        try {
+          const next = await UI_WORKSPACE.listDirectory(path === '' ? undefined : path)
+          setListing(next)
+          setPhase('ready')
+          return true
+        } catch (problem) {
+          setErr(explainError(problem))
+          setPhase('error')
+          return false
+        }
+      }
+
+      useEffect(() => {
+        // 无参 list 回宿主 home；这里不猜起始目录。
+        void load('')
+      }, [])
+
+      useEffect(() => {
+        let alive = true
+        void (async () => {
+          try {
+            const listed = await api('/drives')
+            if (!alive) return
+            setDrives(Array.isArray(listed?.drives) ? listed.drives : [])
+            setDrivesPhase('ready')
+          } catch {
+            if (!alive) return
+            // 列不到盘就不显示盘符行；手动路径输入仍在。
+            setDrivesPhase('unavailable')
+          }
+        })()
+        return () => {
+          alive = false
+        }
+      }, [])
+
+      const crumbs = Array.isArray(listing?.crumbs) ? listing.crumbs : []
+      const entries = Array.isArray(listing?.entries) ? listing.entries : []
+      const current = String(listing?.path ?? '')
+      const truncated = listing?.truncated === true
+
+      /**
+       * 盘符是否高亮：按**盘根前缀**判断，不是精确相等。
+       *
+        * 精确相等时，在 `C:\Users\<用户名>` 子目录里浏览不会点亮 `C:\`，
+       * 用户看不出"当前在哪个盘"（自测发现）。比较时都取首字符（盘符字母），
+       * 免得依赖结尾反斜杠的书写形式。
+       */
+      const sameDrive = (drivePath) => {
+        const a = String(current).trim().toUpperCase()
+        const b = String(drivePath).trim().toUpperCase()
+        return a !== '' && b !== '' && a.charAt(0) === b.charAt(0) && /^[A-Z]:\\?$/.test(b)
+      }
+
+      const createFolder = async () => {
+        const name = folderName.trim()
+        if (name === '' || creating) return
+        setCreating(true)
+        setErr('')
+        try {
+          const created = await UI_WORKSPACE.createDirectory(current, name)
+          setFolderName('')
+          await load(created)
+        } catch (problem) {
+          const raw = problem instanceof Error ? problem.message : String(problem)
+          // 目录已存在是最常见的一种失败，给用户能懂的说法；其余保留原文。
+          setErr(/directory-exists/i.test(raw) ? t('session.dirCreateFailed') + '：' + name : explainError(problem) || t('session.dirCreateFailed'))
+        } finally {
+          setCreating(false)
+        }
+      }
+
+      const canGoUp = crumbs.length > 1
+      const upPath = canGoUp ? String(crumbs[crumbs.length - 2].path ?? '') : ''
+
+      /** 手动跳转：非空才请求；fullyQualified 由宿主校验，报错显示原文。 */
+      const jumpToDraft = async () => {
+        const target = pathDraft.trim()
+        if (target === '') return
+        // load 失败不抛（内部 setPhase('error')），所以用返回值判断成败：
+        // 成功才清空输入，失败时保留，用户可以在原路径上改。
+        if (await load(target)) setPathDraft('')
+      }
+
+      return h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+        // 盘符行：点任意盘直接列它的根目录。
+        drivesPhase === 'ready' && drives.length > 0
+          ? h(
+              'div',
+              { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5 } },
+              h('span', { style: { color: C.dim, flex: 'none' } }, t('session.dirDrives') + '：'),
+              drives.map((drive) =>
+                h(
+                  'button',
+                  {
+                    key: drive.path,
+                    type: 'button',
+                    onClick: () => void load(String(drive.path ?? '')),
+                    style: {
+                      border: '1px solid ' + (sameDrive(drive.path) ? C.brand : C.line),
+                      background: sameDrive(drive.path) ? 'color-mix(in srgb, ' + C.brand + ' 10%, transparent)' : 'transparent',
+                      cursor: 'pointer',
+                      font: 'inherit',
+                      fontSize: 11.5,
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      color: sameDrive(drive.path) ? C.brand : C.text,
+                      fontWeight: sameDrive(drive.path) ? 620 : 400,
+                    },
+                  },
+                  String(drive.label ?? drive.path),
+                ),
+              ),
+              // 当前所在盘的说明：光靠高亮在色弱/暗色下不够明确。
+              sameDrive(drives[0]?.path) || drives.some((drive) => sameDrive(drive.path))
+                ? h(
+                    'span',
+                    { style: { color: C.dim, flex: 'none' } },
+                    '（当前：' + String(current).charAt(0).toUpperCase() + ' 盘）',
+                  )
+                : null,
+            )
+          : null,
+        // 面包屑：点任意一级跳转；"上一级"按钮对齐右侧。
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5 } },
+          h(
+            'button',
+            {
+              type: 'button',
+              onClick: onCancel,
+              style: { border: 'none', background: 'transparent', color: C.brand, cursor: 'pointer', fontSize: 11.5, padding: 0, font: 'inherit' },
+            },
+            '← ' + t('act.cancel'),
+          ),
+          h('span', { style: { color: C.dim } }, '·'),
+          ...crumbs.map((crumb, index) =>
+            h(
+              'span',
+              { key: crumb.path, style: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 } },
+              index > 0 ? h('span', { style: { color: C.dim } }, '›') : null,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  onClick: () => void load(String(crumb.path ?? '')),
+                  style: {
+                    border: 'none',
+                    background: 'transparent',
+                    cursor: 'pointer',
+                    font: 'inherit',
+                    fontSize: 11.5,
+                    padding: 0,
+                    color: crumb.path === current ? C.text : C.brand,
+                    fontWeight: crumb.path === current ? 620 : 400,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  },
+                },
+                crumb.name === '' ? String(listing?.home ?? '') : String(crumb.name ?? ''),
+              ),
+            ),
+          ),
+        ),
+        // 手动路径跳转：盘符行失效（探测失败/特殊挂载点）时的兜底入口。
+        h(
+          'div',
+          { style: { display: 'flex', gap: 6, alignItems: 'center' } },
+          h('input', {
+            value: pathDraft,
+            onChange: (event) => setPathDraft(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') void jumpToDraft()
+            },
+            placeholder: drivesPhase === 'ready' ? t('session.dirPathPlaceholder') : t('session.dirDrivesUnavailable'),
+            spellCheck: false,
+            style: {
+              flex: 1,
+              minWidth: 160,
+              padding: '6px 9px',
+              borderRadius: 8,
+              border: '1px solid ' + C.line,
+              background: C.layer1,
+              color: C.text,
+              font: '12px/1.4 ui-monospace, SFMono-Regular, Consolas, monospace',
+              boxSizing: 'border-box',
+            },
+          }),
+          h(Button, { onClick: () => void jumpToDraft(), disabled: pathDraft.trim() === '' }, t('session.dirJump')),
+        ),
+        // 目录列表（ Miller 一栏 ）
+        h(
+          'div',
+          {
+            className: 'zt-scroll',
+            style: {
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 2,
+              maxHeight: 240,
+              overflowY: 'auto',
+              padding: 4,
+              borderRadius: 10,
+              border: '1px solid ' + C.line,
+              background: C.layer2,
+            },
+          },
+          phase === 'loading'
+            ? h('div', { style: { padding: '10px 8px', fontSize: 12, color: C.dim } }, t('session.dirLoading'))
+            : phase === 'error'
+              ? h('div', { style: { padding: '10px 8px', fontSize: 12, color: C.danger } }, err)
+              : entries.length === 0
+                ? h('div', { style: { padding: '10px 8px', fontSize: 12, color: C.dim } }, t('session.dirEmpty'))
+                : entries.map((entry) =>
+                    h(
+                      'button',
+                      {
+                        key: entry.path,
+                        type: 'button',
+                        onClick: () => void load(String(entry.path ?? '')),
+                        style: {
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 7,
+                          width: '100%',
+                          padding: '6px 8px',
+                          borderRadius: 8,
+                          border: 'none',
+                          background: 'transparent',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          font: 'inherit',
+                          fontSize: 12,
+                          color: C.text,
+                        },
+                      },
+                      h('span', { style: { color: C.dim, flex: 'none' } }, '📁'),
+                      h(
+                        'span',
+                        {
+                          style: {
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            opacity: entry.hidden ? 0.6 : 1,
+                          },
+                        },
+                        String(entry.name ?? ''),
+                      ),
+                    ),
+                  ),
+        ),
+        // 截断提示：宿主 maxEntries 默认 1000，超出的层级不列出（truncated=true）。
+        // 不提示的话用户会以为"这个目录只有这些"，从而漏掉目标目录。
+        truncated
+          ? h('div', { style: { fontSize: 11, color: C.warn, lineHeight: 1.5 } }, t('session.dirTruncated'))
+          : null,
+        // 新建文件夹 + 用此目录 + 上一级
+        h(
+          'div',
+          { style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
+          h('input', {
+            value: folderName,
+            onChange: (event) => setFolderName(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') void createFolder()
+            },
+            placeholder: t('session.dirFolderName'),
+            spellCheck: false,
+            style: {
+              flex: 1,
+              minWidth: 120,
+              padding: '7px 9px',
+              borderRadius: 8,
+              border: '1px solid ' + C.line,
+              background: C.layer1,
+              color: C.text,
+              font: 'inherit',
+              fontSize: 12,
+              boxSizing: 'border-box',
+            },
+          }),
+          h(Button, { onClick: () => void createFolder(), disabled: creating }, t('session.dirCreateFolder')),
+          h(Button, { onClick: () => void load(upPath), disabled: !canGoUp }, t('session.dirUp')),
+          h(
+            Button,
+            {
+              onClick: () => void (async () => {
+                try {
+                  await onPick(current)
+                } catch (problem) {
+                  setErr(explainError(problem))
+                }
+              })(),
+              primary: true,
+              disabled: phase !== 'ready' || current === '',
+            },
+            t('session.dirUseThis'),
+          ),
+        ),
+        err !== '' && phase !== 'error' ? h('div', { style: { fontSize: 12, color: C.danger, lineHeight: 1.5 } }, err) : null,
+      )
     }
 
     /** 「转为会话」弹窗：选工作区 + 编辑初始提示词，只预填不发送。 */
@@ -3959,6 +4436,10 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [error, setError] = useState('')
       const [hint, setHint] = useState('')
+      // 'list' = 工作区列表（默认）；'dir' = 内置目录浏览（新建工作区用）。
+      const [dirMode, setDirMode] = useState(false)
+      // 缺陷图片导出：done 前 busy 提示 exporting；结果进提示词。
+      const [exportState, setExportState] = useState(null)
 
       useEffect(() => {
         let alive = true
@@ -4017,33 +4498,33 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
-      const needle = query.trim().toLowerCase()
-      const shown = needle === ''
-        ? workspaces
-        : workspaces.filter((entry) => (entry.title + ' ' + entry.path).toLowerCase().indexOf(needle) >= 0)
+        const needle = query.trim().toLowerCase()
+        const shown = needle === ''
+          ? workspaces
+          : workspaces.filter((entry) => (entry.title + ' ' + entry.path).toLowerCase().indexOf(needle) >= 0)
 
-      const pickDirectory = async () => {
-        setError('')
-        setHint('')
-        try {
-          if (UI_WORKSPACE === null || typeof UI_WORKSPACE.pickDirectory !== 'function') throw new Error(t('session.noPicker'))
-          const path = await UI_WORKSPACE.pickDirectory()
-          if (path === null || path === undefined || path === '') return
+        /** 所选工作区的磁盘路径（图片导出目标）；取不到返回空串，由 Host 兜底目录接手。 */
+        const findSelectedPath = () => {
+          const hit = workspaces.find((entry) => String(entry.workspaceId ?? entry.id) === selected)
+          return String(hit?.path ?? '')
+        }
+
+        /** 在给定路径上创建工作区（内置目录浏览器收尾：建好即选中）。 */
+        const createWorkspaceAt = async (path) => {
           const created = await api('/workspaces', { method: 'POST', body: { path } })
           const entry = created?.workspace
           if (!entry || !entry.id) throw new Error(t('session.createFailed'))
           setWorkspaces((previous) => [entry].concat(previous.filter((old) => old.id !== entry.id)))
           // 新建成的工作区同样要选 workspaceId（见上方说明）。
           setSelected(String(entry.workspaceId ?? entry.id))
-        } catch (problem) {
-          setError(problem instanceof Error ? problem.message : String(problem))
         }
-      }
 
       const create = () => {
         setError('')
         setHint('')
-        const text = prompt.trim()
+        // let 而不是 const：缺陷图片导出的路径清单要追加进来，
+        // startSession / 剪贴板兜底都必须拿到**追加后**的完整提示词。
+        let text = prompt.trim()
         if (text === '') {
           setError(t('session.emptyPrompt'))
           return
@@ -4059,6 +4540,34 @@ window.__ModuleLoader__.load({
               throw new Error(t('session.noService') + '（' + describeServiceHandles() + '）')
             }
             if (selected !== '') VIEW.sessionWorkspace = selected
+
+            // ── 缺陷图片落盘（kind=bug 且选中了工作区才有意义） ──
+            //
+            // 会话进程读不了插件的同源图片路由（带连接信任检查，实测无 Cookie 即 401），
+            // 所以由 Host 把图写进所选工作区的 `.dsh-zentao/bug-<id>/`，
+            // 提示词末尾给绝对路径清单。失败**不阻断创建**：图没带过去也要开会话。
+            let exportNote = ''
+            let assets = null
+            if (kind === 'bug') {
+              try {
+                setHint(t('session.exportingAssets'))
+                const exported = await api(`/bug-assets?id=${encodeURIComponent(item.id)}`, {
+                  method: 'POST',
+                  body: { dir: findSelectedPath() },
+                })
+                assets = exported?.assets ?? null
+                if (assets !== null) {
+                  const attachments = collectAttachments(item, new Set(assets.images.map((image) => String(image.id))))
+                  text = appendAssetSections(text, t, { ...assets, attachments })
+                  setPrompt(text)
+                  exportNote = assets.fallbackHint === true ? t('session.exportedFallback') : t('session.exportedImages')
+                }
+              } catch (problem) {
+                console.warn('[PW] 图片导出失败（继续创建会话）:', problem)
+                exportNote = t('session.exportFailed')
+              }
+            }
+            setHint(exportNote)
 
             // ── 会话 id 的取法（P1-3 的关键一步） ──
             //
@@ -4207,12 +4716,22 @@ window.__ModuleLoader__.load({
                     ),
                   ),
           ),
-          UI_WORKSPACE !== null && typeof UI_WORKSPACE?.pickDirectory === 'function'
+          UI_WORKSPACE !== null && typeof UI_WORKSPACE?.listDirectory === 'function'
             ? h(
                 'div',
                 { style: { display: 'flex', justifyContent: 'flex-end' } },
-                h(Button, { onClick: () => void pickDirectory() }, t('session.newWorkspace')),
+                h(Button, { onClick: () => { setError(''); setDirMode(true) } }, t('session.newWorkspace')),
               )
+            : null,
+          dirMode
+            ? h(DirectoryBrowser, {
+                t,
+                onCancel: () => setDirMode(false),
+                onPick: async (path) => {
+                  await createWorkspaceAt(path)
+                  setDirMode(false)
+                },
+              })
             : null,
         ),
         h(
